@@ -20,6 +20,7 @@ func TestRequiredSecurityModeRejectsIncompleteConfiguration(t *testing.T) {
 		SecurityMode:      "required",
 		PeerHTTPAddr:      "127.0.0.1:19444",
 		PeerHTTPAdvertise: "https://node-a:9444",
+		PeerAllowedIDs:    []string{"node-b"},
 	}
 
 	err := Run(context.Background(), c)

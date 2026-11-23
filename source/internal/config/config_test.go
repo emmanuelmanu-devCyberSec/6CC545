@@ -293,3 +293,54 @@ func TestValidAdvertisedAddress(t *testing.T) {
 		}
 	}
 }
+
+func TestSplitPeerIDs(t *testing.T) {
+	got := splitPeerIDs("node-a, node-b,,node_c")
+
+	want := []string{"node-a", "node-b", "node_c"}
+
+	if len(got) != len(want) {
+		t.Fatalf("got %v, want %v", got, want)
+	}
+
+	for i := range want {
+		if got[i] != want[i] {
+			t.Errorf("got %v, want %v", got, want)
+			break
+		}
+	}
+}
+
+func TestSecureConfigRequiresPeerAllowList(t *testing.T) {
+	c := Config{
+		ID:                "node-a",
+		HTTP:              "127.0.0.1:8081",
+		DataDir:           "data/node-a",
+		Timeout:           2 * time.Second,
+		SecurityMode:      "required",
+		PeerHTTPAddr:      "127.0.0.1:9444",
+		PeerHTTPAdvertise: "https://node-a:9444",
+	}
+
+	if err := c.Validate(); err == nil {
+		t.Fatal("secure configuration without an allow-list should be rejected")
+	}
+}
+
+func TestSecureConfigRejectsUnenrolledSeed(t *testing.T) {
+	c := Config{
+		ID:                "node-a",
+		HTTP:              "127.0.0.1:8081",
+		DataDir:           "data/node-a",
+		Timeout:           2 * time.Second,
+		SecurityMode:      "required",
+		PeerHTTPAddr:      "127.0.0.1:9444",
+		PeerHTTPAdvertise: "https://node-a:9444",
+		PeerAllowedIDs:    []string{"node-b"},
+		PeerSeeds:         []string{"https://node-c:9444"},
+	}
+
+	if err := c.Validate(); err == nil {
+		t.Fatal("seed outside the enrolled peer allow-list should be rejected")
+	}
+}

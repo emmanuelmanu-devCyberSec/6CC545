@@ -48,6 +48,44 @@ func (c *Catalog) Add(f model.FileMetadata) error {
 	return nil
 }
 
+// Upsert atomically inserts or replaces metadata for one filename.
+// It validates the incoming record before modifying the catalogue.
+func (c *Catalog) Upsert(f model.FileMetadata) error {
+	// Reject invalid metadata before acquiring the catalogue lock.
+	if err := f.Validate(); err != nil {
+		return err
+	}
+
+	// Lock the catalogue to prevent concurrent modifications
+	// while searching, inserting, or replacing a record.
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	// Check whether the filename already exists in the catalogue.
+	for i, existing := range c.files {
+		if existing.Name == f.Name {
+			// Replace the existing metadata with the newer record.
+			c.files[i] = f
+
+			// Keep the catalogue sorted by filename.
+			sort.Slice(c.files, func(i, j int) bool {
+				return c.files[i].Name < c.files[j].Name
+			})
+			return nil
+		}
+	}
+
+	// The filename does not exist, so insert it as a new record.
+	c.files = append(c.files, f)
+
+	// Maintain the catalogue's filename ordering after insertion.
+	sort.Slice(c.files, func(i, j int) bool {
+		return c.files[i].Name < c.files[j].Name
+	})
+
+	return nil
+}
+
 func (c *Catalog) Replace(input []model.FileMetadata) error {
 	// Copy the input so changes to the caller's slice cannot affect
 	// the catalogue while validation is in progress.

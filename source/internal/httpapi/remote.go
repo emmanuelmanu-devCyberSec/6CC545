@@ -114,6 +114,8 @@ func remoteFiles(
 				Size:         file.GetSize(),
 				SHA256:       file.GetSha256(),
 				ModifiedUnix: file.GetModifiedUnix(),
+				Version:      file.GetVersion(),
+				WriterID:     file.GetWriterId(),
 			})
 		}
 

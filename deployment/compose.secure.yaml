@@ -25,7 +25,7 @@ x-node-common: &node-common
     CA_FILE: /run/secrets/ca.crt
     JWT_KEY_FILE: /run/secrets/jwt.key
     JWT_ISSUER: cw2-lab
-    JWT_AUDIENCE: cw2-lab
+    JWT_AUDIENCE: cw2-api
     SECURITY_MODE: required
     NETWORK_TIMEOUT: 2s
   healthcheck:
@@ -53,6 +53,7 @@ services:
       GRPC_ADVERTISE: node-a:9443
       PEER_HTTP_ADVERTISE: https://node-a:9444
       PEER_SEEDS: https://node-b:9444,https://node-c:9444
+      PEER_ALLOWED_IDS: node-b,node-c
     secrets:
       - ca.crt
       - jwt.key
@@ -74,6 +75,7 @@ services:
       GRPC_ADVERTISE: node-b:9443
       PEER_HTTP_ADVERTISE: https://node-b:9444
       PEER_SEEDS: https://node-a:9444,https://node-c:9444
+      PEER_ALLOWED_IDS: node-a,node-c
     secrets:
       - ca.crt
       - jwt.key
@@ -95,6 +97,7 @@ services:
       GRPC_ADVERTISE: node-c:9443
       PEER_HTTP_ADVERTISE: https://node-c:9444
       PEER_SEEDS: https://node-a:9444,https://node-b:9444
+      PEER_ALLOWED_IDS: node-a,node-b
     secrets:
       - ca.crt
       - jwt.key
@@ -107,26 +110,26 @@ services:
 
 secrets:
   ca.crt:
-    file: ../secrets/ca.crt
+    file: ../secrets-fresh/ca.crt
   jwt.key:
-    file: ../secrets/jwt.key
+    file: ../secrets-fresh/jwt.key
   node-a-server.crt:
-    file: ../secrets/node-a/server.crt
+    file: ../secrets-fresh/node-a/server.crt
   node-a-server.key:
-    file: ../secrets/node-a/server.key
+    file: ../secrets-fresh/node-a/server.key
   node-b-server.crt:
-    file: ../secrets/node-b/server.crt
+    file: ../secrets-fresh/node-b/server.crt
   node-b-server.key:
-    file: ../secrets/node-b/server.key
+    file: ../secrets-fresh/node-b/server.key
   node-c-server.crt:
-    file: ../secrets/node-c/server.crt
+    file: ../secrets-fresh/node-c/server.crt
   node-c-server.key:
-    file: ../secrets/node-c/server.key
+    file: ../secrets-fresh/node-c/server.key
 
 networks:
   peers:
     driver: bridge
-    internal: true
+    internal: false
 
 volumes:
   node-a-data:

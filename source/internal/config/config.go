@@ -34,10 +34,11 @@ type Config struct {
 	// Local mode remains restricted to loopback addresses.
 	ContainerMode bool
 
-	DataDir   string
-	PeerSeeds []string
-	Seed      string
-	Timeout   time.Duration
+	DataDir        string
+	PeerSeeds      []string
+	PeerAllowedIDs []string
+	Seed           string
+	Timeout        time.Duration
 
 	JWTKeyFile  string
 	JWTIssuer   string
@@ -66,6 +67,7 @@ func Parse(args []string, out io.Writer) (Config, error) {
 
 	dataDir := os.Getenv("DATA_DIR")
 	peerSeeds := os.Getenv("PEER_SEEDS")
+	peerAllowedIDs := os.Getenv("PEER_ALLOWED_IDS")
 	metadataSeed := os.Getenv("SEED")
 
 	jwtKeyFile := os.Getenv("JWT_KEY_FILE")
@@ -99,6 +101,7 @@ func Parse(args []string, out io.Writer) (Config, error) {
 	f.StringVar(&grpcAdvertise, "grpc-advertise", grpcAdvertise, "gRPC advertised address")
 	f.StringVar(&dataDir, "data-dir", dataDir, "local storage directory")
 	f.StringVar(&peerSeeds, "peer-seeds", peerSeeds, "comma-separated peer addresses")
+	f.StringVar(&peerAllowedIDs, "peer-allowed-ids", peerAllowedIDs, "comma-separated enrolled peer IDs")
 	f.StringVar(&metadataSeed, "seed", metadataSeed, "synthetic metadata JSON file")
 
 	f.StringVar(&timeoutText, "timeout", timeoutText, "network operation timeout")
@@ -144,6 +147,7 @@ func Parse(args []string, out io.Writer) (Config, error) {
 	}
 	c.DataDir = dataDir
 	c.PeerSeeds = splitPeerSeeds(peerSeeds)
+	c.PeerAllowedIDs = splitPeerIDs(peerAllowedIDs)
 
 	return c, c.Validate()
 }
@@ -180,6 +184,20 @@ func splitPeerSeeds(value string) []string {
 		}
 	}
 	return seeds
+}
+
+// splitPeerIDs parses a comma-separated list of enrolled peer IDs.
+func splitPeerIDs(value string) []string {
+	var ids []string
+
+	for _, id := range strings.Split(value, ",") {
+		id = strings.TrimSpace(id)
+		if id != "" {
+			ids = append(ids, id)
+		}
+	}
+
+	return ids
 }
 
 var idPattern = regexp.MustCompile(`^[A-Za-z0-9_-]{1,32}$`)
@@ -332,9 +350,36 @@ func (c Config) Validate() error {
 			return fmt.Errorf("invalid secure peer HTTPS advertised address %q", c.PeerHTTPAdvertise)
 		}
 
+		if len(c.PeerAllowedIDs) == 0 {
+			return fmt.Errorf("secure mode requires an enrolled peer allow-list")
+		}
+
+		allowed := make(map[string]struct{}, len(c.PeerAllowedIDs))
+
+		for _, id := range c.PeerAllowedIDs {
+			if !ValidID(id) {
+				return fmt.Errorf("invalid enrolled peer ID %q", id)
+			}
+
+			if _, exists := allowed[id]; exists {
+				return fmt.Errorf("duplicate enrolled peer ID %q", id)
+			}
+
+			allowed[id] = struct{}{}
+		}
+
 		for _, seed := range c.PeerSeeds {
 			if !ValidHTTPSPeerAddress(seed) {
 				return fmt.Errorf("invalid secure peer seed address %q", seed)
+			}
+
+			parsed, err := url.Parse(seed)
+			if err != nil {
+				return fmt.Errorf("invalid secure peer seed address %q", seed)
+			}
+
+			if _, enrolled := allowed[parsed.Hostname()]; !enrolled {
+				return fmt.Errorf("peer seed %q is not in the enrolled peer allow-list", seed)
 			}
 		}
 	} else {

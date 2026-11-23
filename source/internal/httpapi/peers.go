@@ -1,20 +1,23 @@
 package httpapi
 
 import (
+	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
 	"os"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 
 	"example.edu/6cc545/cw1/internal/config"
 	"example.edu/6cc545/cw1/internal/events"
+	"example.edu/6cc545/cw1/internal/membership"
 	"example.edu/6cc545/cw1/internal/model"
+	"example.edu/6cc545/cw1/internal/security"
 	"example.edu/6cc545/cw1/internal/state"
 	"example.edu/6cc545/cw1/internal/storage"
+	"example.edu/6cc545/cw1/internal/syncstate"
 )
 
 func Peers(s *state.Registry) http.HandlerFunc {
@@ -59,7 +62,6 @@ func PeerAnnounce(s *state.Registry) http.HandlerFunc {
 			return
 		}
 
-		// Require a client certificate verified by the peer HTTPS listener.
 		if r.TLS == nil ||
 			len(r.TLS.VerifiedChains) == 0 ||
 			len(r.TLS.PeerCertificates) == 0 {
@@ -73,19 +75,16 @@ func PeerAnnounce(s *state.Registry) http.HandlerFunc {
 			return
 		}
 
-		// Validate the peer details before comparing the certificate identity.
 		if err := p.Validate(); err != nil {
 			ErrorJSON(w, http.StatusBadRequest, "invalid_peer")
 			return
 		}
 
-		// Secure announcements must advertise an HTTPS peer endpoint.
 		if !config.ValidHTTPSPeerAddress(p.HTTPAddress) {
 			ErrorJSON(w, http.StatusBadRequest, "invalid_secure_peer_address")
 			return
 		}
 
-		// The certificate URI, not the request body, establishes peer identity.
 		expectedIdentity := "spiffe://cw2.local/" + p.ID
 		identityMatches := false
 
@@ -138,7 +137,6 @@ func PeerFileTransfer(
 			return
 		}
 
-		// Require a client certificate verified by the peer HTTPS listener.
 		if r.TLS == nil ||
 			len(r.TLS.VerifiedChains) == 0 ||
 			len(r.TLS.PeerCertificates) == 0 {
@@ -146,7 +144,6 @@ func PeerFileTransfer(
 			return
 		}
 
-		// Extract the peer ID from its certificate URI SAN.
 		peerID := ""
 
 		for _, uri := range r.TLS.PeerCertificates[0].URIs {
@@ -168,14 +165,12 @@ func PeerFileTransfer(
 			return
 		}
 
-		// Confirm that the certificate identity belongs to a registered peer.
 		peer, err := registry.Get(peerID)
 		if err != nil {
 			ErrorJSON(w, http.StatusForbidden, "peer_not_registered")
 			return
 		}
 
-		// Only peers currently marked online may retrieve files.
 		if peer.Status != "online" {
 			ErrorJSON(w, http.StatusForbidden, "peer_not_online")
 			return
@@ -187,8 +182,6 @@ func PeerFileTransfer(
 			return
 		}
 
-		// Store.Open validates the name and verifies the stored file's size
-		// and digest before returning its content.
 		file, metadata, err := store.Open(name)
 		if err != nil {
 			switch {
@@ -210,8 +203,6 @@ func PeerFileTransfer(
 		w.WriteHeader(http.StatusOK)
 
 		if _, err := io.Copy(w, file); err != nil {
-			// The response has started, so an HTTP error response is no
-			// longer possible. The server will terminate the response.
 			return
 		}
 	}
@@ -219,16 +210,32 @@ func PeerFileTransfer(
 
 const multipartOverhead int64 = 1 << 20
 
+// FileSyncOptions supplies the shared synchronisation ownership
+// used by local uploads and reconciliation workers.
+type FileSyncOptions struct {
+	NodeID    string
+	NameLocks *syncstate.NameLocks
+}
+
 func Files(
 	c *state.Catalog,
 	store *storage.Store,
 	maxUploadBytes int64,
 	publish func(model.FileMetadata) (string, events.Delivery, error),
+	options ...FileSyncOptions,
 ) http.HandlerFunc {
-	// Keep catalogue updates together when uploads arrive concurrently.
-	var uploadMu sync.Mutex
+	var syncOptions *FileSyncOptions
+
+	if len(options) > 0 {
+		syncOptions = &options[0]
+	}
 
 	return func(w http.ResponseWriter, r *http.Request) {
+		if c == nil || store == nil {
+			ErrorJSON(w, http.StatusInternalServerError, "storage_not_configured")
+			return
+		}
+
 		if r.Method == http.MethodGet {
 			WriteJSON(w, http.StatusOK, c.Snapshot())
 			return
@@ -245,7 +252,13 @@ func Files(
 			return
 		}
 
-		// Bound the complete multipart request, including its form headers.
+		if syncOptions != nil {
+			if syncOptions.NameLocks == nil || !config.ValidID(syncOptions.NodeID) {
+				ErrorJSON(w, http.StatusInternalServerError, "sync_ownership_not_configured")
+				return
+			}
+		}
+
 		r.Body = http.MaxBytesReader(w, r.Body, maxUploadBytes+multipartOverhead)
 
 		if err := r.ParseMultipartForm(1 << 20); err != nil {
@@ -285,10 +298,52 @@ func Files(
 		}
 		defer file.Close()
 
-		// Commit the verified file before publishing any event.
-		uploadMu.Lock()
-		defer uploadMu.Unlock()
+		// Acquire the shared per-name lock before checking the current version.
+		// The lock remains held until the file and catalogue metadata are updated.
+		var release func()
 
+		if syncOptions != nil {
+			release, err = syncOptions.NameLocks.Acquire(
+				r.Context(),
+				uploaded.Filename,
+			)
+			if err != nil {
+				if errors.Is(err, storage.ErrInvalidName) {
+					ErrorJSON(w, http.StatusBadRequest, "invalid_file_name")
+				} else {
+					ErrorJSON(w, http.StatusRequestTimeout, "upload_cancelled")
+				}
+				return
+			}
+			defer release()
+		}
+
+		// Read the current catalogue after acquiring ownership of this name.
+		current := c.Snapshot()
+		version := uint64(0)
+		writerID := ""
+
+		for _, existing := range current {
+			if existing.Name == uploaded.Filename {
+				version = existing.Version
+				break
+			}
+		}
+
+		if syncOptions != nil {
+			if version == ^uint64(0) {
+				ErrorJSON(w, http.StatusConflict, "file_version_exhausted")
+				return
+			}
+
+			version++
+			if version == 0 {
+				version = 1
+			}
+			writerID = syncOptions.NodeID
+		}
+
+		// Store.Put verifies the exact size and digest before committing.
 		stored, err := store.Put(
 			r.Context(),
 			uploaded.Filename,
@@ -309,43 +364,37 @@ func Files(
 			return
 		}
 
-		// Build catalogue metadata from the file that was actually committed.
 		metadata := model.FileMetadata{
 			Name:         stored.Name,
 			Size:         stored.Size,
 			SHA256:       stored.SHA256,
 			ModifiedUnix: time.Now().Unix(),
+			Version:      version,
+			WriterID:     writerID,
 		}
 
-		// Replace an existing catalogue entry when the file was updated.
-		current := c.Snapshot()
-		updated := false
+		// Atomically insert or replace the metadata after the file is committed.
+		catalogueErr := c.Upsert(metadata)
 
-		for i := range current {
-			if current[i].Name == metadata.Name {
-				current[i] = metadata
-				updated = true
-				break
-			}
-		}
-
-		if !updated {
-			current = append(current, metadata)
-		}
-
-		if err := c.Replace(current); err != nil {
-			// The file is already committed. Never remove it because
-			// a separate catalogue update failed.
+		if catalogueErr != nil {
 			WriteJSON(w, http.StatusCreated, map[string]any{
 				"file":            metadata,
-				"catalogue_error": err.Error(),
+				"catalogue_error": catalogueErr.Error(),
 				"event_published": false,
 			})
 			return
 		}
 
-		// Only now, after a successful commit, publish file.added.
-		eventID, delivery, publishErr := publish(metadata)
+		// Publish only after the content and catalogue metadata are committed.
+		var eventID string
+		var delivery events.Delivery
+		var publishErr error
+
+		if publish != nil {
+			eventID, delivery, publishErr = publish(metadata)
+		} else {
+			publishErr = errors.New("event publisher unavailable")
+		}
 
 		response := map[string]any{
 			"file":      metadata,
@@ -355,7 +404,6 @@ func Files(
 		}
 
 		if publishErr != nil {
-			// The file remains committed even if the bus is unavailable.
 			response["event_published"] = false
 			response["event_error"] = publishErr.Error()
 		} else {
@@ -363,5 +411,175 @@ func Files(
 		}
 
 		WriteJSON(w, http.StatusCreated, response)
+	}
+}
+
+const (
+	maxGossipRequestBytes  = 64 << 10
+	maxGossipResponseBytes = 64 << 10
+	maxGossipCandidates    = 32
+)
+
+// PeerGossip accepts an announcement from an enrolled, directly authenticated
+// peer and returns this node's announcement plus bounded enrolled peer candidates.
+func PeerGossip(
+	table *membership.Table,
+	localID string,
+	localAddress string,
+	allowedPeerIDs []string,
+) http.HandlerFunc {
+	allowed := make(map[string]struct{}, len(allowedPeerIDs))
+	for _, id := range allowedPeerIDs {
+		allowed[id] = struct{}{}
+	}
+
+	return func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			w.Header().Set("Allow", "POST")
+			ErrorJSON(w, http.StatusMethodNotAllowed, "method_not_allowed")
+			return
+		}
+
+		if table == nil {
+			ErrorJSON(w, http.StatusInternalServerError, "membership_unavailable")
+			return
+		}
+
+		if localID == "" || !config.ValidHTTPSPeerAddress(localAddress) {
+			ErrorJSON(w, http.StatusInternalServerError, "local_peer_configuration_invalid")
+			return
+		}
+
+		if len(allowed) == 0 {
+			ErrorJSON(w, http.StatusInternalServerError, "peer_allow_list_unavailable")
+			return
+		}
+
+		if r.TLS == nil ||
+			len(r.TLS.VerifiedChains) == 0 ||
+			len(r.TLS.PeerCertificates) == 0 {
+			ErrorJSON(w, http.StatusUnauthorized, "verified_peer_certificate_required")
+			return
+		}
+
+		authenticatedID := ""
+
+		for _, uri := range r.TLS.PeerCertificates[0].URIs {
+			if uri.Scheme != "spiffe" || uri.Host != "cw2.local" {
+				continue
+			}
+
+			id := strings.TrimPrefix(uri.Path, "/")
+			if id == "" || strings.Contains(id, "/") {
+				continue
+			}
+
+			authenticatedID = id
+			break
+		}
+
+		if authenticatedID == "" {
+			ErrorJSON(w, http.StatusForbidden, "peer_identity_missing")
+			return
+		}
+
+		claims, ok := security.ClaimsFromContext(r.Context())
+		if !ok || claims.Subject != authenticatedID {
+			ErrorJSON(w, http.StatusForbidden, "peer_authentication_identity_mismatch")
+			return
+		}
+
+		if _, enrolled := allowed[authenticatedID]; !enrolled {
+			ErrorJSON(w, http.StatusForbidden, "peer_not_enrolled")
+			return
+		}
+
+		r.Body = http.MaxBytesReader(w, r.Body, maxGossipRequestBytes)
+		defer r.Body.Close()
+
+		var announcement membership.Announcement
+
+		decoder := json.NewDecoder(r.Body)
+		decoder.DisallowUnknownFields()
+
+		if err := decoder.Decode(&announcement); err != nil {
+			ErrorJSON(w, http.StatusBadRequest, "invalid_announcement")
+			return
+		}
+
+		var extra any
+		if err := decoder.Decode(&extra); err != io.EOF {
+			ErrorJSON(w, http.StatusBadRequest, "invalid_announcement")
+			return
+		}
+
+		if err := table.Accept(announcement, authenticatedID, time.Now()); err != nil {
+			switch {
+			case errors.Is(err, membership.ErrIdentity):
+				ErrorJSON(w, http.StatusForbidden, "peer_identity_mismatch")
+			case errors.Is(err, membership.ErrReplay):
+				ErrorJSON(w, http.StatusConflict, "stale_announcement")
+			case errors.Is(err, membership.ErrCapacity):
+				ErrorJSON(w, http.StatusServiceUnavailable, "membership_capacity_reached")
+			default:
+				ErrorJSON(w, http.StatusBadRequest, "invalid_announcement")
+			}
+			return
+		}
+
+		sequence, err := table.NextSequence()
+		if err != nil {
+			ErrorJSON(w, http.StatusInternalServerError, "sequence_unavailable")
+			return
+		}
+
+		localAnnouncement := membership.Announcement{
+			ID:          localID,
+			Address:     localAddress,
+			Incarnation: table.Incarnation(),
+			Sequence:    sequence,
+		}
+
+		snapshot := table.Snapshot()
+		candidates := make([]membership.Announcement, 0, maxGossipCandidates)
+
+		for _, peer := range snapshot {
+			if peer.ID == authenticatedID {
+				continue
+			}
+
+			if _, enrolled := allowed[peer.ID]; !enrolled {
+				continue
+			}
+
+			if len(candidates) >= maxGossipCandidates {
+				break
+			}
+
+			candidates = append(candidates, peer.Announcement)
+		}
+
+		response := struct {
+			Announcement membership.Announcement   `json:"announcement"`
+			Candidates   []membership.Announcement `json:"candidates"`
+		}{
+			Announcement: localAnnouncement,
+			Candidates:   candidates,
+		}
+
+		payload, err := json.Marshal(response)
+		if err != nil {
+			ErrorJSON(w, http.StatusInternalServerError, "gossip_response_failed")
+			return
+		}
+
+		if len(payload) > maxGossipResponseBytes {
+			ErrorJSON(w, http.StatusInternalServerError, "gossip_response_too_large")
+			return
+		}
+
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write(payload)
 	}
 }

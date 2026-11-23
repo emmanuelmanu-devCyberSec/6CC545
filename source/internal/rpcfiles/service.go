@@ -86,6 +86,8 @@ func (s *Service) ListFiles(
 			Size:         f.Size,
 			Sha256:       f.SHA256,
 			ModifiedUnix: f.ModifiedUnix,
+			Version:      f.Version,
+			WriterId:     f.WriterID,
 		})
 	}
 
