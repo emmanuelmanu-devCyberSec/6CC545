@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"runtime"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -19,6 +20,29 @@ func TestScaffoldAllocation(t *testing.T) {
 	b, err := New(2)
 	if err != nil || b == nil {
 		t.Fatalf("New: %v", err)
+	}
+}
+
+func TestOversizeTopicAndEventFieldsRejected(t *testing.T) {
+	b, err := New(2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer b.Close()
+
+	oversize := strings.Repeat("x", maxTopicBytes+1)
+	if _, err := b.Subscribe(oversize); err == nil {
+		t.Fatal("oversize topic accepted")
+	}
+
+	_, err = b.Publish(Event{
+		ID:     "event-1",
+		Kind:   "file.added",
+		Origin: "node-a",
+		Name:   oversize,
+	})
+	if err == nil {
+		t.Fatal("oversize event field accepted")
 	}
 }
 

@@ -134,10 +134,8 @@ func waitForWorkers(ctx context.Context, wg *sync.WaitGroup) error {
 	}
 }
 
-// loadSeed registers the seed metadata and publishes one local event
-// for each registered record. The forwarding worker must be running
-// before this function is called so it can receive these events.
-func loadSeed(c *state.Catalog, path string, bus *events.Bus, origin string) error {
+// loadSeed registers metadata only; it does not imply that file contents exist.
+func loadSeed(c *state.Catalog, path string) error {
 	if path == "" {
 		return nil
 	}
@@ -161,26 +159,10 @@ func loadSeed(c *state.Catalog, path string, bus *events.Bus, origin string) err
 		return err
 	}
 
-	// Register all metadata before publishing any file.added events.
-	if err = c.Replace(data); err != nil {
-		return err
-	}
-
-	// Publish one metadata event for each successfully registered record.
-	for i, file := range data {
-		event := events.Event{
-			ID:     fmt.Sprintf("%s-file-%d", origin, i+1),
-			Kind:   "file.added",
-			Origin: origin,
-			Name:   file.Name,
-		}
-
-		if _, err = bus.Publish(event); err != nil {
-			return fmt.Errorf("publish file metadata event: %w", err)
-		}
-	}
-
-	return nil
+	// Preserve metadata recovered from committed storage while adding seed-only
+	// records. Replace validates the combined catalogue atomically.
+	data = append(c.Snapshot(), data...)
+	return c.Replace(data)
 }
 
 // forwardFileAdded converts a local file.added event into an IPC notification
@@ -480,7 +462,7 @@ func baseWithSecurity(
 	}
 
 	// POST uploads a file through Store.Put.
-	// GET returns the committed file catalogue.
+	// GET returns catalogue metadata; seeds may be metadata-only records.
 	filesHandler := httpapi.Files(
 		cat,
 		store,
@@ -820,7 +802,20 @@ func Wire(
 	// Both listeners share the same protected peer message handler.
 	peerMux := http.NewServeMux()
 
-	// Start the forwarding worker before publishing seed events.
+	if err := loadSeed(cat, c.Seed); err != nil {
+		shutdownCtx, shutdownCancel := context.WithTimeout(
+			context.Background(),
+			c.Timeout,
+		)
+		defer shutdownCancel()
+
+		_ = stopConsumers(shutdownCtx)
+		_ = bus.Close()
+
+		return nil, fmt.Errorf("load seed metadata: %w", err)
+	}
+
+	// Start the forwarding worker after loading metadata-only seeds.
 	forwardCtx, cancelForward := context.WithCancel(ctx)
 	var forwardWG sync.WaitGroup
 
