@@ -502,3 +502,40 @@ The working tree showed Week 6 modifications and untracked files. It also showed
 **Failure correction and next action:** Review the reported file moves and deletions, confirm the intended repository structure, then commit the verified Week 6 work and create the immutable tag according to Blackboard's instructions.
 
 **AI/source acknowledgement where applicable:** ChatGPT assisted with interpreting the Git status and identifying the information needed for the checkpoint. The Git values and environment details were taken from the actual PowerShell output.
+
+---
+
+**Week and task:** Week 6, post-checkpoint review correction.
+
+**Immutable tag and full commit hash:** The existing immutable tag is `week06`, pointing to `d0ebfa2dd071eb1e6440c7e8340dc498e2f94549`. This review correction is intended for a separate commit and must not move or replace that tag.
+
+**Date/time and timezone:** 27 November 2026, UTC+00:00.
+
+**OS, architecture, go version, CGO_ENABLED, C compiler:** Microsoft Windows 11 Pro, 64-bit, Go `go1.27.1 windows/amd64`, `CGO_ENABLED=0`; GCC was not found.
+
+**Docker/Compose versions and image digest where relevant:** Not applicable.
+
+**Exact command and working directory:**
+
+```powershell
+gofmt -w internal/events/bus.go internal/events/smoke_test.go
+go test ./internal/events -count=1
+go test -tags acceptance ./internal/events -count=1 -timeout 30s
+go test ./... -count=1
+```
+
+Working directory: `C:\Users\n0c71\Desktop\100862618_6CC545_CW1\source`
+
+**Expected behaviour and requirement ID:** Complete the Week 6 input-contract review by rejecting oversize subscription topics and oversize event fields, documenting the event schema and delivery policy, and preserving the passing implementation behavior.
+
+**Observed output (attach complete, sanitised transcript):**
+
+The ordinary event package test, tagged acceptance event test and full project regression test all returned `ok`. The added smoke test covered both a 129-byte subscription topic and a 129-byte event field.
+
+**Pass / fail / not run and explanation:** Pass. The implementation remains source-compatible and the existing bus, forwarding and application behavior passed ordinary, acceptance and regression checks.
+
+**Interpretation and limit of what the test establishes:** The tests confirm the new validation and that it did not break the existing Week 6 implementation or earlier packages. They do not add a race-detector run, because the current environment remains unable to execute CGO/race tooling.
+
+**Failure correction and next action:** Commit this documentation and validation correction separately, verify the existing `week06` tag still points to the original checkpoint, and push the branch without moving or force-pushing that tag.
+
+**AI/source acknowledgement where applicable:** ChatGPT assisted with reviewing the implementation, applying the validation and documentation corrections, and organising this evidence entry. The implementation and test results were checked against the actual source and terminal output.

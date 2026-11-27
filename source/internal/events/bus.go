@@ -6,7 +6,12 @@ import (
 	"sync"
 )
 
-var ErrNotImplemented = errors.New("TODO W06: event bus not implemented")
+const maxTopicBytes = 128
+const maxEventFieldBytes = 128
+
+// ErrNotImplemented is retained for source compatibility with the Week 6
+// supplied starter. The implementation is complete.
+var ErrNotImplemented = errors.New("event bus implementation not available")
 var ErrClosed = errors.New("event bus closed")
 
 // Kind is the topic. ID is unique within the origin node's event history.
@@ -44,13 +49,12 @@ func New(capacity int) (*Bus, error) {
 }
 
 func (b *Bus) Subscribe(topic string) (*Subscription, error) {
-	// TODO 6.2: reject empty/oversize topics and closed bus; allocate an owned
-	// bounded channel and a unique subscription ID. Cancel must be idempotent.
-	// Bus owns channel closure. Never expose a writable channel.
-
 	// A subscription must have a topic so the bus knows which events to deliver.
 	if topic == "" {
 		return nil, errors.New("topic must not be empty")
+	}
+	if len(topic) > maxTopicBytes {
+		return nil, errors.New("topic exceeds 128 bytes")
 	}
 
 	// Lock the bus because its state and subscriber map may be accessed
@@ -99,14 +103,15 @@ func (b *Bus) Subscribe(topic string) (*Subscription, error) {
 }
 
 func (b *Bus) Publish(e Event) (Delivery, error) {
-	// TODO 6.3: validate e. Deliver a copy to each matching active subscriber.
-	// Use nonblocking queue sends with drop-newest on a full queue. Return
-	// exact Delivered/Dropped counts. Coordinate sends and closure with mu.
-	// Do not spawn an unbounded goroutine per subscriber or block on a reader.
-
 	// Reject events that are missing any required metadata field.
 	if e.ID == "" || e.Kind == "" || e.Origin == "" || e.Name == "" {
 		return Delivery{}, errors.New("event fields must not be empty")
+	}
+	if len(e.ID) > maxEventFieldBytes ||
+		len(e.Kind) > maxEventFieldBytes ||
+		len(e.Origin) > maxEventFieldBytes ||
+		len(e.Name) > maxEventFieldBytes {
+		return Delivery{}, errors.New("event fields exceed 128 bytes")
 	}
 
 	// Protect the subscriber map and coordinate publishing with cancellation
@@ -149,9 +154,6 @@ func (b *Bus) Publish(e Event) (Delivery, error) {
 }
 
 func (b *Bus) Close() error {
-	// TODO 6.4: atomically mark closed, close each queue once, empty the map.
-	// Repeated Close returns nil. A later Publish/Subscribe returns ErrClosed.
-
 	// Lock the bus to prevent concurrent publishing, subscribing
 	// or cancellation while the queues are being closed.
 	b.mu.Lock()
