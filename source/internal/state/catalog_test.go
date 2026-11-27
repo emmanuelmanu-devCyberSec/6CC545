@@ -2,6 +2,7 @@ package state
 
 import (
 	"example.edu/6cc545/cw1/internal/model"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -27,5 +28,34 @@ func TestWeek03_Catalog(t *testing.T) {
 	}
 	if c.Snapshot()[0].Name != "a.txt" {
 		t.Fatal("rejected replacement changed state")
+	}
+}
+
+func TestCatalogPersistsVersionMetadata(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "catalog.json")
+	catalog, err := OpenCatalog(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	record := model.FileMetadata{
+		Name:         "report.txt",
+		Size:         4,
+		SHA256:       strings.Repeat("a", 64),
+		ModifiedUnix: 123,
+		Version:      9,
+		WriterID:     "node-b",
+	}
+	if err := catalog.Upsert(record); err != nil {
+		t.Fatal(err)
+	}
+
+	restarted, err := OpenCatalog(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := restarted.Snapshot()
+	if len(got) != 1 || got[0] != record {
+		t.Fatalf("reopened catalogue = %#v, want %#v", got, record)
 	}
 }

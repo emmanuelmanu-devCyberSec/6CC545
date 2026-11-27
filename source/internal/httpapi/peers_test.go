@@ -12,6 +12,7 @@ import (
 	"crypto/x509/pkix"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"math/big"
 	"net/http"
 	"net/http/httptest"
@@ -137,6 +138,7 @@ func TestPeerGossipBindsJWTSubjectToMTLSIdentity(t *testing.T) {
 		jwtSubject     string
 		jwtRole        string
 		allowedPeerIDs []string
+		grpcAddress    string
 		wantStatus     int
 		wantStoredPeer bool
 	}{
@@ -172,6 +174,15 @@ func TestPeerGossipBindsJWTSubjectToMTLSIdentity(t *testing.T) {
 			wantStatus:     http.StatusForbidden,
 			wantStoredPeer: false,
 		},
+		{
+			name:           "invalid gRPC endpoint rejected before membership update",
+			jwtSubject:     peerID,
+			jwtRole:        "writer",
+			allowedPeerIDs: []string{"node-b"},
+			grpcAddress:    "node-c:9443",
+			wantStatus:     http.StatusBadRequest,
+			wantStoredPeer: false,
+		},
 	}
 
 	for _, tt := range tests {
@@ -192,8 +203,12 @@ func TestPeerGossipBindsJWTSubjectToMTLSIdentity(t *testing.T) {
 			announcement := membership.Announcement{
 				ID:          peerID,
 				Address:     "https://node-b:9444",
+				GRPCAddress: "node-b:9443",
 				Incarnation: 1,
 				Sequence:    1,
+			}
+			if tt.grpcAddress != "" {
+				announcement.GRPCAddress = tt.grpcAddress
 			}
 
 			body, err := json.Marshal(announcement)
@@ -219,13 +234,16 @@ func TestPeerGossipBindsJWTSubjectToMTLSIdentity(t *testing.T) {
 				VerifiedChains:   [][]*x509.Certificate{{cert}},
 			}
 
+			registry := state.NewRegistry()
 			handler := security.Require(
 				validator,
 				"writer",
 				PeerGossip(
 					table,
+					registry,
 					localID,
 					"https://node-a:9444",
+					"node-a:9443",
 					tt.allowedPeerIDs,
 				),
 			)
@@ -256,6 +274,19 @@ func TestPeerGossipBindsJWTSubjectToMTLSIdentity(t *testing.T) {
 					tt.wantStoredPeer,
 					stored,
 				)
+			}
+
+			registered, err := registry.Get(peerID)
+			if tt.wantStoredPeer {
+				if err != nil {
+					t.Fatalf("authenticated peer was not registered: %v", err)
+				}
+				if registered.Status != "online" ||
+					registered.GRPCAddress != announcement.GRPCAddress {
+					t.Fatalf("registered peer = %+v, want online %+v", registered, announcement)
+				}
+			} else if !errors.Is(err, state.ErrMissing) {
+				t.Fatalf("rejected announcement changed peer registry: peer=%+v err=%v", registered, err)
 			}
 		})
 	}

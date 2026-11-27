@@ -39,6 +39,40 @@ func (s *Registry) Add(p model.Peer) error {
 	return nil
 }
 
+// Upsert replaces a peer after validating its complete advertised record.
+func (s *Registry) Upsert(p model.Peer) error {
+	if err := p.Validate(); err != nil {
+		return err
+	}
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	s.peers[p.ID] = p
+	return nil
+}
+
+// SetStatus updates the liveness state of a registered peer.
+func (s *Registry) SetStatus(id, status string) error {
+	switch status {
+	case "unknown", "online", "offline":
+	default:
+		return errors.New("invalid peer status")
+	}
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	p, exists := s.peers[id]
+	if !exists {
+		return ErrMissing
+	}
+
+	p.Status = status
+	s.peers[id] = p
+	return nil
+}
+
 func (s *Registry) Snapshot() []model.Peer {
 	// Acquire a read lock while copying the registry's records.
 	s.mu.RLock()

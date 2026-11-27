@@ -2,6 +2,7 @@ package app
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -18,11 +19,162 @@ import (
 	"example.edu/6cc545/cw1/internal/config"
 	"example.edu/6cc545/cw1/internal/events"
 	"example.edu/6cc545/cw1/internal/model"
+	"example.edu/6cc545/cw1/internal/security"
 	"example.edu/6cc545/cw1/internal/state"
 	"example.edu/6cc545/cw1/internal/storage"
+	"example.edu/6cc545/cw1/internal/syncstate"
 )
 
 const testUploadLimit int64 = 1 << 20
+
+func TestSecureCatalogVersionSurvivesRestart(t *testing.T) {
+	dataDir := t.TempDir()
+	filesDir := filepath.Join(dataDir, "files")
+	content := []byte("persistent logical version")
+	sum := sha256.Sum256(content)
+	hash := hex.EncodeToString(sum[:])
+
+	store, err := storage.New(filesDir, testUploadLimit)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.Put(
+		context.Background(),
+		"report.txt",
+		bytes.NewReader(content),
+		int64(len(content)),
+		hash,
+	); err != nil {
+		t.Fatal(err)
+	}
+
+	validator := security.TokenValidator{
+		Key:      secureRouteTestKey,
+		Issuer:   "test-issuer",
+		Audience: "test-audience",
+	}
+	firstBus, err := events.New(2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer firstBus.Close()
+
+	_, firstCatalog, err := baseSecure(
+		config.Config{ID: "node-a", DataDir: dataDir},
+		http.NewServeMux(),
+		firstBus,
+		store,
+		testUploadLimit,
+		validator,
+		syncstate.NewNameLocks(),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	record := firstCatalog.Snapshot()[0]
+	record.Version = 9
+	record.WriterID = "node-b"
+	if err := firstCatalog.Upsert(record); err != nil {
+		t.Fatal(err)
+	}
+
+	restartedStore, err := storage.New(filesDir, testUploadLimit)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := restartedStore.Recover(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+
+	restartedBus, err := events.New(2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer restartedBus.Close()
+
+	restartedMux := http.NewServeMux()
+	_, restartedCatalog, err := baseSecure(
+		config.Config{ID: "node-a", DataDir: dataDir},
+		restartedMux,
+		restartedBus,
+		restartedStore,
+		testUploadLimit,
+		validator,
+		syncstate.NewNameLocks(),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	got := restartedCatalog.Snapshot()
+	if len(got) != 1 || got[0].Version != 9 || got[0].WriterID != "node-b" {
+		t.Fatalf("recovered metadata = %+v, want version 9 by node-b", got)
+	}
+
+	upload := newFileUploadRequest(t, "report.txt", content, hash)
+	upload.Header.Set(
+		"Authorization",
+		"Bearer "+secureRouteToken(t, "writer"),
+	)
+	uploadResponse := httptest.NewRecorder()
+	restartedMux.ServeHTTP(uploadResponse, upload)
+	if uploadResponse.Code != http.StatusCreated {
+		t.Fatalf("upload after restart returned %d: %s", uploadResponse.Code, uploadResponse.Body.String())
+	}
+	afterUpload := restartedCatalog.Snapshot()
+	if len(afterUpload) != 1 ||
+		afterUpload[0].Version != 10 ||
+		afterUpload[0].WriterID != "node-a" {
+		t.Fatalf("post-restart upload metadata = %+v", afterUpload)
+	}
+
+	changedContent := []byte("committed before metadata")
+	changedSum := sha256.Sum256(changedContent)
+	changedHash := hex.EncodeToString(changedSum[:])
+	if _, err := restartedStore.Put(
+		context.Background(),
+		"report.txt",
+		bytes.NewReader(changedContent),
+		int64(len(changedContent)),
+		changedHash,
+	); err != nil {
+		t.Fatal(err)
+	}
+
+	crashRecoveredStore, err := storage.New(filesDir, testUploadLimit)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := crashRecoveredStore.Recover(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	crashRecoveredBus, err := events.New(2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer crashRecoveredBus.Close()
+
+	_, crashRecoveredCatalog, err := baseSecure(
+		config.Config{ID: "node-a", DataDir: dataDir},
+		http.NewServeMux(),
+		crashRecoveredBus,
+		crashRecoveredStore,
+		testUploadLimit,
+		validator,
+		syncstate.NewNameLocks(),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	recoveredAfterCommit := crashRecoveredCatalog.Snapshot()
+	if len(recoveredAfterCommit) != 1 ||
+		recoveredAfterCommit[0].Version != 11 ||
+		recoveredAfterCommit[0].WriterID != "node-a" ||
+		recoveredAfterCommit[0].SHA256 != changedHash {
+		t.Fatalf("recovered committed replacement = %+v", recoveredAfterCommit)
+	}
+}
 
 func TestSeedMetadataDoesNotPublishFileAdded(t *testing.T) {
 	bus, err := events.New(1)

@@ -1,20 +1,76 @@
 package state
 
 import (
+	"bytes"
+	"encoding/json"
 	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
 	"sort"
 	"sync"
 
 	"example.edu/6cc545/cw1/internal/model"
 )
 
-// Catalog contains metadata, not mutable file contents. File I/O belongs in CW2.
+// Catalog stores file metadata; file contents remain in storage.Store.
 type Catalog struct {
-	mu    sync.RWMutex
-	files []model.FileMetadata
+	mu          sync.RWMutex
+	files       []model.FileMetadata
+	persistPath string
 }
 
 func NewCatalog() *Catalog { return &Catalog{files: []model.FileMetadata{}} }
+
+// OpenCatalog loads file metadata from a durable JSON manifest.
+func OpenCatalog(path string) (*Catalog, error) {
+	if path == "" {
+		return nil, errors.New("catalogue path is required")
+	}
+
+	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+		return nil, fmt.Errorf("create catalogue directory: %w", err)
+	}
+
+	catalog := &Catalog{
+		files:       []model.FileMetadata{},
+		persistPath: path,
+	}
+
+	data, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return catalog, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("read catalogue manifest: %w", err)
+	}
+
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.DisallowUnknownFields()
+
+	var files []model.FileMetadata
+	if err := decoder.Decode(&files); err != nil {
+		return nil, fmt.Errorf("decode catalogue manifest: %w", err)
+	}
+
+	var extra any
+	if err := decoder.Decode(&extra); err == nil {
+		return nil, errors.New("catalogue manifest contains trailing data")
+	} else if !errors.Is(err, io.EOF) {
+		return nil, fmt.Errorf("decode catalogue manifest trailer: %w", err)
+	}
+
+	if err := validateCatalogFiles(files); err != nil {
+		return nil, fmt.Errorf("validate catalogue manifest: %w", err)
+	}
+
+	catalog.files = append([]model.FileMetadata{}, files...)
+	sort.Slice(catalog.files, func(i, j int) bool {
+		return catalog.files[i].Name < catalog.files[j].Name
+	})
+	return catalog, nil
+}
 
 // ErrDuplicateFile is returned when a filename already exists in the catalogue.
 var ErrDuplicateFile = errors.New("duplicate filename")
@@ -45,7 +101,7 @@ func (c *Catalog) Add(f model.FileMetadata) error {
 		return c.files[i].Name < c.files[j].Name
 	})
 
-	return nil
+	return c.persistLocked()
 }
 
 // Upsert atomically inserts or replaces metadata for one filename.
@@ -71,7 +127,7 @@ func (c *Catalog) Upsert(f model.FileMetadata) error {
 			sort.Slice(c.files, func(i, j int) bool {
 				return c.files[i].Name < c.files[j].Name
 			})
-			return nil
+			return c.persistLocked()
 		}
 	}
 
@@ -83,7 +139,7 @@ func (c *Catalog) Upsert(f model.FileMetadata) error {
 		return c.files[i].Name < c.files[j].Name
 	})
 
-	return nil
+	return c.persistLocked()
 }
 
 func (c *Catalog) Replace(input []model.FileMetadata) error {
@@ -93,16 +149,8 @@ func (c *Catalog) Replace(input []model.FileMetadata) error {
 
 	// Validate every record and reject duplicate filenames before
 	// modifying the existing catalogue.
-	seen := make(map[string]bool, len(candidate))
-	for _, f := range candidate {
-		if err := f.Validate(); err != nil {
-			return err
-		}
-
-		if seen[f.Name] {
-			return errors.New("duplicate filename")
-		}
-		seen[f.Name] = true
+	if err := validateCatalogFiles(candidate); err != nil {
+		return err
 	}
 
 	// Sort the validated candidate by filename for deterministic output.
@@ -115,6 +163,56 @@ func (c *Catalog) Replace(input []model.FileMetadata) error {
 	defer c.mu.Unlock()
 	c.files = candidate
 
+	return c.persistLocked()
+}
+
+func validateCatalogFiles(files []model.FileMetadata) error {
+	seen := make(map[string]bool, len(files))
+	for _, file := range files {
+		if err := file.Validate(); err != nil {
+			return err
+		}
+
+		if seen[file.Name] {
+			return ErrDuplicateFile
+		}
+		seen[file.Name] = true
+	}
+	return nil
+}
+
+// persistLocked writes a complete temporary document before replacing the manifest.
+func (c *Catalog) persistLocked() error {
+	if c.persistPath == "" {
+		return nil
+	}
+
+	data, err := json.Marshal(c.files)
+	if err != nil {
+		return fmt.Errorf("encode catalogue manifest: %w", err)
+	}
+
+	temp, err := os.CreateTemp(filepath.Dir(c.persistPath), ".catalog-*.tmp")
+	if err != nil {
+		return fmt.Errorf("create catalogue manifest temporary file: %w", err)
+	}
+	tempPath := temp.Name()
+	defer os.Remove(tempPath)
+
+	if _, err := temp.Write(data); err != nil {
+		_ = temp.Close()
+		return fmt.Errorf("write catalogue manifest: %w", err)
+	}
+	if err := temp.Sync(); err != nil {
+		_ = temp.Close()
+		return fmt.Errorf("sync catalogue manifest: %w", err)
+	}
+	if err := temp.Close(); err != nil {
+		return fmt.Errorf("close catalogue manifest: %w", err)
+	}
+	if err := os.Rename(tempPath, c.persistPath); err != nil {
+		return fmt.Errorf("replace catalogue manifest: %w", err)
+	}
 	return nil
 }
 

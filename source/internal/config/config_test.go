@@ -21,11 +21,21 @@ func clearConfigEnv(t *testing.T) {
 		"GRPC_ADDR",
 		"HTTP_ADVERTISE",
 		"GRPC_ADVERTISE",
+		"PEER_HTTP_ADDR",
+		"PEER_HTTP_ADVERTISE",
+		"PEER_ALLOWED_IDS",
 		"DATA_DIR",
 		"PEER_SEEDS",
 		"SEED",
 		"NETWORK_TIMEOUT",
 		"CONTAINER_MODE",
+		"JWT_KEY_FILE",
+		"JWT_ISSUER",
+		"JWT_AUDIENCE",
+		"TLS_CERT_FILE",
+		"TLS_KEY_FILE",
+		"CA_FILE",
+		"SECURITY_MODE",
 	}
 
 	for _, name := range variables {
@@ -320,10 +330,29 @@ func TestSecureConfigRequiresPeerAllowList(t *testing.T) {
 		SecurityMode:      "required",
 		PeerHTTPAddr:      "127.0.0.1:9444",
 		PeerHTTPAdvertise: "https://node-a:9444",
+		GRPCAdvertise:     "node-a:9443",
 	}
 
 	if err := c.Validate(); err == nil {
 		t.Fatal("secure configuration without an allow-list should be rejected")
+	}
+}
+
+func TestSecurePeerAdvertisedAddressesMatchIdentity(t *testing.T) {
+	if !ValidHTTPSPeerAddressForID("https://node-a:9444", "node-a") {
+		t.Fatal("matching secure peer address was rejected")
+	}
+	if ValidHTTPSPeerAddressForID("https://node-b:9444", "node-a") {
+		t.Fatal("secure peer address for another identity was accepted")
+	}
+
+	if !ValidPeerGRPCAddress("node-a:9443", "node-a") {
+		t.Fatal("matching gRPC address was rejected")
+	}
+	for _, address := range []string{"node-b:9443", "0.0.0.0:9443", "node-a:0"} {
+		if ValidPeerGRPCAddress(address, "node-a") {
+			t.Errorf("invalid gRPC address %q was accepted", address)
+		}
 	}
 }
 
@@ -336,6 +365,7 @@ func TestSecureConfigRejectsUnenrolledSeed(t *testing.T) {
 		SecurityMode:      "required",
 		PeerHTTPAddr:      "127.0.0.1:9444",
 		PeerHTTPAdvertise: "https://node-a:9444",
+		GRPCAdvertise:     "node-a:9443",
 		PeerAllowedIDs:    []string{"node-b"},
 		PeerSeeds:         []string{"https://node-c:9444"},
 	}

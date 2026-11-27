@@ -377,11 +377,7 @@ func Files(
 		catalogueErr := c.Upsert(metadata)
 
 		if catalogueErr != nil {
-			WriteJSON(w, http.StatusCreated, map[string]any{
-				"file":            metadata,
-				"catalogue_error": catalogueErr.Error(),
-				"event_published": false,
-			})
+			ErrorJSON(w, http.StatusInternalServerError, "catalogue_persistence_failed")
 			return
 		}
 
@@ -424,8 +420,10 @@ const (
 // peer and returns this node's announcement plus bounded enrolled peer candidates.
 func PeerGossip(
 	table *membership.Table,
+	registry *state.Registry,
 	localID string,
 	localAddress string,
+	localGRPCAddress string,
 	allowedPeerIDs []string,
 ) http.HandlerFunc {
 	allowed := make(map[string]struct{}, len(allowedPeerIDs))
@@ -440,12 +438,13 @@ func PeerGossip(
 			return
 		}
 
-		if table == nil {
+		if table == nil || registry == nil {
 			ErrorJSON(w, http.StatusInternalServerError, "membership_unavailable")
 			return
 		}
 
-		if localID == "" || !config.ValidHTTPSPeerAddress(localAddress) {
+		if !config.ValidHTTPSPeerAddressForID(localAddress, localID) ||
+			!config.ValidPeerGRPCAddress(localGRPCAddress, localID) {
 			ErrorJSON(w, http.StatusInternalServerError, "local_peer_configuration_invalid")
 			return
 		}
@@ -513,6 +512,27 @@ func PeerGossip(
 			return
 		}
 
+		announcedPeer := model.Peer{
+			ID:          announcement.ID,
+			HTTPAddress: announcement.Address,
+			GRPCAddress: announcement.GRPCAddress,
+			Status:      "online",
+		}
+		if !config.ValidHTTPSPeerAddressForID(
+			announcement.Address,
+			announcement.ID,
+		) || !config.ValidPeerGRPCAddress(
+			announcement.GRPCAddress,
+			announcement.ID,
+		) {
+			ErrorJSON(w, http.StatusBadRequest, "invalid_announcement_address")
+			return
+		}
+		if err := announcedPeer.Validate(); err != nil {
+			ErrorJSON(w, http.StatusBadRequest, "invalid_announcement")
+			return
+		}
+
 		if err := table.Accept(announcement, authenticatedID, time.Now()); err != nil {
 			switch {
 			case errors.Is(err, membership.ErrIdentity):
@@ -527,6 +547,11 @@ func PeerGossip(
 			return
 		}
 
+		if err := registry.Upsert(announcedPeer); err != nil {
+			ErrorJSON(w, http.StatusInternalServerError, "peer_registry_update_failed")
+			return
+		}
+
 		sequence, err := table.NextSequence()
 		if err != nil {
 			ErrorJSON(w, http.StatusInternalServerError, "sequence_unavailable")
@@ -536,6 +561,7 @@ func PeerGossip(
 		localAnnouncement := membership.Announcement{
 			ID:          localID,
 			Address:     localAddress,
+			GRPCAddress: localGRPCAddress,
 			Incarnation: table.Incarnation(),
 			Sequence:    sequence,
 		}

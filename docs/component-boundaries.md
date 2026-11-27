@@ -24,7 +24,7 @@ The application already contains several components, each responsible for a part
 | TCP and UDP listeners | Provide optional communication endpoints for the node. |
 | Configuration | Loads and validates the settings needed when a node starts. |
 
-Each component has a defined responsibility. For example, the storage component manages file content, while the catalogue maintains the associated file information. This separation helps prevent one component from taking responsibility for unrelated operations.
+Each component has a defined responsibility. For example, the storage component manages file content, while the catalogue maintains the associated file information. In secure mode, the catalogue also persists file versions and writer IDs in `DATA_DIR/catalog.json` so they survive restarts.
 
 ## 3. Component Lifetimes
 
@@ -138,9 +138,13 @@ The following table describes the supported configuration settings.
 | `UDP_ADDR` | Optional | UDP listening address. |
 | `GRPC_ADDR` | Optional | gRPC listening address. |
 | `HTTP_ADVERTISE` | Optional | HTTP address advertised to other peers. |
-| `GRPC_ADVERTISE` | Optional | gRPC address advertised to other peers. |
+| `GRPC_ADVERTISE` | Optional; required in secure mode | gRPC address advertised to other peers. Its hostname must match `NODE_ID` in secure mode. |
 | `DATA_DIR` | `data/<NODE_ID>` | Directory used for local file storage. |
-| `PEER_SEEDS` | Optional | Comma-separated peer addresses supplied as bootstrap configuration. |
+| `PEER_HTTP_ADDR` | Required in secure mode | Private HTTPS listener for peer communication. |
+| `PEER_HTTP_ADVERTISE` | Required in secure mode | HTTPS endpoint advertised to enrolled peers; its hostname must match `NODE_ID`. |
+| `PEER_ALLOWED_IDS` | Required in secure mode | Comma-separated node IDs permitted to establish peer communication. |
+| `PEER_SEEDS` | Optional | Comma-separated HTTPS endpoints for enrolled bootstrap peers. |
+| `SECURITY_MODE` | Optional; set to `required` | Enables mandatory JWT and mutual-TLS security configuration. |
 | `SEED` | Optional | Path to a JSON metadata seed file. |
 | `NETWORK_TIMEOUT` | `2s` | Timeout used for network operations. |
 
@@ -152,9 +156,7 @@ For example, a node running inside a Docker network can listen on `0.0.0.0:8080`
 
 Outside a container deployment, the default HTTP listening address remains bound to `127.0.0.1:8081`. This keeps the default listener local rather than exposing it on every network interface.
 
-The `SEED` setting is also separate from `PEER_SEEDS`. The former identifies a JSON metadata file, while the latter contains peer addresses.
-
-At this stage, `PEER_SEEDS` is part of the configuration contract. Its presence should not be taken as proof that automatic peer discovery or bootstrap registration has already been implemented.
+The `SEED` setting is also separate from `PEER_SEEDS`. The former identifies a JSON metadata file, while the latter contains peer addresses. In secure mode, authenticated gossip registers enrolled peers, refreshes their liveness, and marks them offline after membership expiry.
 
 ## 6. Supported Formats and Validation
 
@@ -165,7 +167,7 @@ The supported formats include:
 - **Node identity:** Between 1 and 32 characters, using letters, numbers, underscores or hyphens.
 - **Listening addresses:** Host-and-port values with a valid port between 1 and 65535. The host must be `localhost`, a loopback IP address or an explicitly configured unspecified IP address such as `0.0.0.0`.
 - **Advertised addresses:** IP addresses or valid DNS-style hostnames followed by a valid port. URL schemes such as `http://` should not be included.
-- **Peer seeds:** A comma-separated list of peer host-and-port addresses. Whitespace around individual entries is removed before validation.
+- **Peer seeds:** A comma-separated list of peer addresses. Secure mode requires HTTPS endpoints whose hostnames are included in `PEER_ALLOWED_IDS`.
 - **Storage directory:** A non-empty filesystem path.
 - **Metadata seed:** A path to the optional JSON metadata file.
 - **Network timeout:** A valid Go duration value, such as `2s` or `500ms`. It must be greater than zero and no more than 30 seconds.
@@ -176,6 +178,7 @@ Startup validation checks important configuration values, including:
 - The required HTTP listening address.
 - Optional TCP, UDP and gRPC listening addresses when supplied.
 - Optional HTTP and gRPC advertised addresses when supplied.
+- Secure peer HTTPS and gRPC advertised addresses, peer allow-list entries, and bootstrap seeds.
 - The storage directory.
 - Every supplied peer seed.
 - The network timeout.
@@ -184,7 +187,7 @@ Invalid values cause configuration validation to fail instead of allowing the ap
 
 The timeout must be greater than zero and must not exceed 30 seconds.
 
-Optional TCP, UDP and gRPC services are only configured when their corresponding addresses are supplied.
+TCP and UDP services are optional. Secure mode requires the gRPC listener and its identity-bound advertised address.
 
 ## 7. Environment Example and Secret Handling
 
@@ -200,7 +203,7 @@ The runtime examples in `.env.example` are documentation only. Docker Compose do
 
 No passwords, access tokens, private keys or other secrets should be stored in `.env.example`.
 
-File-based secret configuration is intentionally left for Week 9, as specified in the coursework requirements.
+Secure deployment credentials are supplied through file-based certificate, CA and JWT-key settings; secret values do not belong in `.env.example`.
 
 ## 8. Summary
 

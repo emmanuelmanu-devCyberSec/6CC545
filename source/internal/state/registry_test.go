@@ -61,6 +61,60 @@ func TestWeek03_InvalidPeer(t *testing.T) {
 	}
 }
 
+func TestRegistryUpsertAndStatus(t *testing.T) {
+	s := NewRegistry()
+	if err := s.Add(peer("node-b")); err != nil {
+		t.Fatal(err)
+	}
+
+	updated := peer("node-b")
+	updated.HTTPAddress = "https://node-b:9444"
+	updated.GRPCAddress = "node-b:9443"
+	updated.Status = "online"
+	if err := s.Upsert(updated); err != nil {
+		t.Fatal(err)
+	}
+
+	got, err := s.Get("node-b")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.HTTPAddress != updated.HTTPAddress || got.Status != "online" {
+		t.Fatalf("upserted peer = %+v, want %+v", got, updated)
+	}
+
+	if err := s.SetStatus("node-b", "offline"); err != nil {
+		t.Fatal(err)
+	}
+	got, err = s.Get("node-b")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Status != "offline" {
+		t.Fatalf("peer status = %q, want offline", got.Status)
+	}
+
+	if err := s.SetStatus("node-b", "invalid"); err == nil {
+		t.Fatal("invalid peer status was accepted")
+	}
+	if err := s.SetStatus("missing", "offline"); !errors.Is(err, ErrMissing) {
+		t.Fatalf("missing peer status error = %v, want ErrMissing", err)
+	}
+
+	invalid := updated
+	invalid.GRPCAddress = "invalid"
+	if err := s.Upsert(invalid); err == nil {
+		t.Fatal("invalid peer record was accepted")
+	}
+	got, err = s.Get("node-b")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Status != "offline" || got.GRPCAddress != updated.GRPCAddress {
+		t.Fatalf("invalid upsert changed peer state: %+v", got)
+	}
+}
+
 func TestWeek03_ConcurrentDuplicatePeer(t *testing.T) {
 	// Use multiple goroutines to attempt to register the same peer ID.
 	const workers = 20

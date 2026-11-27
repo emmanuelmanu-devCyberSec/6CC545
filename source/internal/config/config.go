@@ -283,6 +283,17 @@ func ValidAdvertisedAddress(s string) bool {
 	return true
 }
 
+// ValidPeerGRPCAddress requires an advertised gRPC endpoint whose host matches
+// the authenticated peer ID.
+func ValidPeerGRPCAddress(address, peerID string) bool {
+	if !ValidID(peerID) || !ValidAdvertisedAddress(address) {
+		return false
+	}
+
+	host, _, err := net.SplitHostPort(address)
+	return err == nil && host == peerID
+}
+
 // ValidHTTPSPeerAddress validates an advertised secure peer endpoint.
 func ValidHTTPSPeerAddress(address string) bool {
 	u, err := url.Parse(address)
@@ -296,6 +307,16 @@ func ValidHTTPSPeerAddress(address string) bool {
 	}
 
 	return ValidAdvertisedAddress(u.Host)
+}
+
+// ValidHTTPSPeerAddressForID binds an advertised peer endpoint to its node ID.
+func ValidHTTPSPeerAddressForID(address, peerID string) bool {
+	if !ValidID(peerID) || !ValidHTTPSPeerAddress(address) {
+		return false
+	}
+
+	u, err := url.Parse(address)
+	return err == nil && u.Hostname() == peerID
 }
 
 // Validate checks all configuration before application startup.
@@ -346,8 +367,12 @@ func (c Config) Validate() error {
 			return fmt.Errorf("invalid secure peer HTTP listening address %q", c.PeerHTTPAddr)
 		}
 
-		if !ValidHTTPSPeerAddress(c.PeerHTTPAdvertise) {
+		if !ValidHTTPSPeerAddressForID(c.PeerHTTPAdvertise, c.ID) {
 			return fmt.Errorf("invalid secure peer HTTPS advertised address %q", c.PeerHTTPAdvertise)
+		}
+
+		if !ValidPeerGRPCAddress(c.GRPCAdvertise, c.ID) {
+			return fmt.Errorf("invalid secure gRPC advertised address %q", c.GRPCAdvertise)
 		}
 
 		if len(c.PeerAllowedIDs) == 0 {

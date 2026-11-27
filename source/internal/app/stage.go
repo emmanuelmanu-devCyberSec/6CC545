@@ -638,6 +638,22 @@ func reconcilePeer(
 
 }
 
+func expireRegisteredPeers(
+	table *membership.Table,
+	registry *state.Registry,
+	now time.Time,
+) error {
+	var errs []error
+
+	for _, peerID := range table.Expire(now) {
+		if err := registry.SetStatus(peerID, "offline"); err != nil {
+			errs = append(errs, fmt.Errorf("mark expired peer %s offline: %w", peerID, err))
+		}
+	}
+
+	return errors.Join(errs...)
+}
+
 // loadSeed registers metadata only; it does not imply that file contents exist.
 func loadSeed(c *state.Catalog, path string) error {
 	if path == "" {
@@ -901,6 +917,18 @@ func baseWithSecurity(
 ) (*state.Registry, *state.Catalog, error) {
 	reg := state.NewRegistry()
 	cat := state.NewCatalog()
+	catalogPath := ""
+	if validator != nil && strings.TrimSpace(c.DataDir) == "" {
+		return nil, nil, errors.New("secure catalogue requires a data directory")
+	}
+	if validator != nil {
+		catalogPath = filepath.Join(c.DataDir, "catalog.json")
+		openedCatalog, err := state.OpenCatalog(catalogPath)
+		if err != nil {
+			return nil, nil, err
+		}
+		cat = openedCatalog
+	}
 
 	// Restore committed file metadata from the recovered storage.
 	storedFiles, err := store.Snapshot()
@@ -909,6 +937,10 @@ func baseWithSecurity(
 	}
 
 	recoveredFiles := make([]model.FileMetadata, 0, len(storedFiles))
+	previousFiles := make(map[string]model.FileMetadata)
+	for _, file := range cat.Snapshot() {
+		previousFiles[file.Name] = file
+	}
 
 	for _, file := range storedFiles {
 		info, err := os.Stat(filepath.Join(c.DataDir, "files", file.Name))
@@ -916,12 +948,38 @@ func baseWithSecurity(
 			return nil, nil, err
 		}
 
-		recoveredFiles = append(recoveredFiles, model.FileMetadata{
+		metadata := model.FileMetadata{
 			Name:         file.Name,
 			Size:         file.Size,
 			SHA256:       file.SHA256,
 			ModifiedUnix: info.ModTime().Unix(),
-		})
+		}
+
+		if catalogPath != "" {
+			previous, exists := previousFiles[file.Name]
+			switch {
+			case exists && previous.Size == file.Size &&
+				previous.SHA256 == file.SHA256 &&
+				previous.Version > 0 &&
+				config.ValidID(previous.WriterID):
+				metadata.Version = previous.Version
+				metadata.WriterID = previous.WriterID
+				metadata.ModifiedUnix = previous.ModifiedUnix
+			case exists && previous.Version == ^uint64(0):
+				return nil, nil, fmt.Errorf(
+					"file version exhausted while recovering %q",
+					file.Name,
+				)
+			case exists && previous.Version > 0:
+				metadata.Version = previous.Version + 1
+				metadata.WriterID = c.ID
+			default:
+				metadata.Version = 1
+				metadata.WriterID = c.ID
+			}
+		}
+
+		recoveredFiles = append(recoveredFiles, metadata)
 	}
 
 	if err := cat.Replace(recoveredFiles); err != nil {
@@ -1298,8 +1356,11 @@ func CheckStage(c config.Config) error {
 
 	// The private peer listener and advertised HTTPS endpoint are mandatory.
 	if strings.TrimSpace(c.PeerHTTPAddr) == "" ||
-		strings.TrimSpace(c.PeerHTTPAdvertise) == "" {
+		!config.ValidHTTPSPeerAddressForID(c.PeerHTTPAdvertise, c.ID) {
 		return fmt.Errorf("security startup: incomplete peer HTTPS configuration")
+	}
+	if !config.ValidPeerGRPCAddress(c.GRPCAdvertise, c.ID) {
+		return fmt.Errorf("security startup: invalid gRPC advertised address")
 	}
 
 	// Parse the certificate, private key and CA before opening listeners.
@@ -1355,6 +1416,10 @@ func gossipTargetFromAnnouncement(
 
 	if a.ID == "" || target.id != a.ID {
 		return gossipTarget{}, errors.New("candidate identity does not match its address")
+	}
+
+	if !config.ValidPeerGRPCAddress(a.GRPCAddress, a.ID) {
+		return gossipTarget{}, errors.New("candidate has an invalid gRPC address")
 	}
 
 	if a.Incarnation == 0 || a.Sequence == 0 {
@@ -1418,9 +1483,14 @@ func gossipCall(
 	ctx context.Context,
 	c config.Config,
 	table *membership.Table,
+	registry *state.Registry,
 	target gossipTarget,
 	jwtKey []byte,
 ) ([]membership.Announcement, error) {
+	if table == nil || registry == nil {
+		return nil, errors.New("membership table and peer registry are required")
+	}
+
 	sequence, err := table.NextSequence()
 	if err != nil {
 		return nil, fmt.Errorf("allocate local gossip sequence: %w", err)
@@ -1429,6 +1499,7 @@ func gossipCall(
 	announcement := membership.Announcement{
 		ID:          c.ID,
 		Address:     c.PeerHTTPAdvertise,
+		GRPCAddress: c.GRPCAdvertise,
 		Incarnation: table.Incarnation(),
 		Sequence:    sequence,
 	}
@@ -1555,12 +1626,30 @@ func gossipCall(
 		return nil, errors.New("peer announcement identity mismatch")
 	}
 
+	if _, err := gossipTargetFromAnnouncement(result.Announcement); err != nil {
+		return nil, fmt.Errorf("invalid authenticated peer announcement: %w", err)
+	}
+
+	registeredPeer := model.Peer{
+		ID:          result.Announcement.ID,
+		HTTPAddress: result.Announcement.Address,
+		GRPCAddress: result.Announcement.GRPCAddress,
+		Status:      "online",
+	}
+	if err := registeredPeer.Validate(); err != nil {
+		return nil, fmt.Errorf("invalid authenticated peer record: %w", err)
+	}
+
 	if err := table.Accept(
 		result.Announcement,
 		target.id,
 		time.Now(),
 	); err != nil {
 		return nil, fmt.Errorf("accept authenticated peer announcement: %w", err)
+	}
+
+	if err := registry.Upsert(registeredPeer); err != nil {
+		return nil, fmt.Errorf("register authenticated peer: %w", err)
 	}
 
 	return result.Candidates, nil
@@ -1573,6 +1662,7 @@ func gossipWorker(
 	ctx context.Context,
 	c config.Config,
 	table *membership.Table,
+	registry *state.Registry,
 	jwtKey []byte,
 ) {
 	queue := make([]gossipTarget, 0, maxGossipQueue)
@@ -1619,6 +1709,10 @@ func gossipWorker(
 		case <-ticker.C:
 		}
 
+		if err := expireRegisteredPeers(table, registry, time.Now()); err != nil {
+			log.Printf("gossip membership expiry error: %v", err)
+		}
+
 		// Refresh known live peers as well as configured seeds.
 		for _, seed := range c.PeerSeeds {
 			target, err := gossipTargetFromAddress(seed)
@@ -1653,6 +1747,7 @@ func gossipWorker(
 				ctx,
 				c,
 				table,
+				registry,
 				target,
 				jwtKey,
 			)
@@ -2013,8 +2108,10 @@ func Wire(
 			"writer",
 			httpapi.PeerGossip(
 				peerMembership,
+				reg,
 				c.ID,
 				c.PeerHTTPAdvertise,
+				c.GRPCAdvertise,
 				c.PeerAllowedIDs,
 			),
 		),
@@ -2071,7 +2168,7 @@ func Wire(
 	gossipWG.Add(1)
 	go func() {
 		defer gossipWG.Done()
-		gossipWorker(gossipCtx, c, peerMembership, jwtKey)
+		gossipWorker(gossipCtx, c, peerMembership, reg, jwtKey)
 	}()
 
 	// Start bounded file reconciliation after the peer HTTPS listener is ready.
