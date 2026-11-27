@@ -107,10 +107,8 @@ func startFileAddedConsumers(ctx context.Context, bus *events.Bus) (func(), erro
 	return stop, nil
 }
 
-// loadSeed registers the seed metadata and publishes one local event
-// for each registered record. The forwarding worker must be running
-// before this function is called so it can receive these events.
-func loadSeed(c *state.Catalog, path string, bus *events.Bus, origin string) error {
+// loadSeed registers metadata only; it does not imply that file contents exist.
+func loadSeed(c *state.Catalog, path string) error {
 	if path == "" {
 		return nil
 	}
@@ -134,26 +132,7 @@ func loadSeed(c *state.Catalog, path string, bus *events.Bus, origin string) err
 		return e
 	}
 
-	// Register all metadata before publishing any file.added events.
-	if e = c.Replace(data); e != nil {
-		return e
-	}
-
-	// Publish one metadata event for each successfully registered record.
-	for i, file := range data {
-		event := events.Event{
-			ID:     fmt.Sprintf("%s-file-%d", origin, i+1),
-			Kind:   "file.added",
-			Origin: origin,
-			Name:   file.Name,
-		}
-
-		if _, e = bus.Publish(event); e != nil {
-			return fmt.Errorf("publish file metadata event: %w", e)
-		}
-	}
-
-	return nil
+	return c.Replace(data)
 }
 
 // forwardFileAdded converts a local file.added event into an IPC notification
@@ -297,7 +276,7 @@ func base(
 	}
 
 	// POST uploads a file through Store.Put.
-	// GET returns the committed file catalogue.
+	// GET returns catalogue metadata; seeds may be metadata-only records.
 	mux.HandleFunc("/v1/files", httpapi.Files(
 		cat,
 		store,
@@ -464,7 +443,7 @@ func Wire(ctx context.Context, c config.Config, mux *http.ServeMux) (func(), err
 	}
 
 	// Publish seed events after starting the forwarding worker.
-	if e = loadSeed(cat, c.Seed, bus, c.ID); e != nil {
+	if e = loadSeed(cat, c.Seed); e != nil {
 		stopForwarder()
 		cleanupEvents()
 		return nil, e

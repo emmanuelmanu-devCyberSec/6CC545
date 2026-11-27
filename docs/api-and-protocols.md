@@ -25,6 +25,11 @@ Topics and event fields are limited to 128 bytes. Queue capacity is limited to
 after closure. Cancellation and closure close only channels owned by the bus;
 buffered events may be drained before `ok == false` is observed.
 
+The Week 7 storage adapter publishes `file.added` only after a verified
+`Store.Put` commit. Metadata-only seed records do not produce this event.
+Delivery and dropped-subscriber counts are reported separately from commit
+success; a dropped notification does not undo stored content.
+
 ## 1. Request Matrix
 
 | Request                                                     | Target status | Meaning                                             |

@@ -17,10 +17,45 @@ import (
 
 	"example.edu/6cc545/cw1/internal/config"
 	"example.edu/6cc545/cw1/internal/events"
+	"example.edu/6cc545/cw1/internal/state"
 	"example.edu/6cc545/cw1/internal/storage"
 )
 
 const testUploadLimit int64 = 1 << 20
+
+func TestSeedMetadataDoesNotPublishFileAdded(t *testing.T) {
+	bus, err := events.New(1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer bus.Close()
+
+	sub, err := bus.Subscribe("file.added")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sub.Cancel()
+
+	seedPath := filepath.Join(t.TempDir(), "seed.json")
+	seed := `[{"name":"seed.txt","size":0,"sha256":"e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855","modified_unix":0}]`
+	if err := os.WriteFile(seedPath, []byte(seed), 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	catalog := state.NewCatalog()
+	if err := loadSeed(catalog, seedPath); err != nil {
+		t.Fatal(err)
+	}
+	if got := catalog.Snapshot(); len(got) != 1 || got[0].Name != "seed.txt" {
+		t.Fatalf("seed metadata was not loaded: %+v", got)
+	}
+
+	select {
+	case event := <-sub.C:
+		t.Fatalf("metadata-only seed published a storage event: %+v", event)
+	default:
+	}
+}
 
 func newFileUploadRequest(
 	t *testing.T,

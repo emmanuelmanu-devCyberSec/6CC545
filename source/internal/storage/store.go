@@ -2,10 +2,12 @@
 package storage
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -112,7 +114,7 @@ func isLetterOrDigit(c byte) bool {
 		(c >= 'A' && c <= 'Z') ||
 		(c >= '0' && c <= '9')
 }
-func (s *Store) Put(ctx context.Context, name string, r io.Reader, size int64, sha string) (Metadata, error) {
+func (s *Store) Put(ctx context.Context, name string, r io.Reader, size int64, sha string) (result Metadata, retErr error) {
 	// Check the supplied details before creating a temporary file.
 	if err := ValidateName(name); err != nil {
 		return Metadata{}, err
@@ -157,10 +159,14 @@ func (s *Store) Put(ctx context.Context, name string, r io.Reader, size int64, s
 	// Remove the temporary file whenever the write does not commit.
 	defer func() {
 		if !closed {
-			_ = temp.Close()
+			if err := temp.Close(); err != nil {
+				retErr = errors.Join(retErr, fmt.Errorf("close temporary file: %w", err))
+			}
 		}
 		if !committed {
-			_ = os.Remove(tempName)
+			if err := os.Remove(tempName); err != nil && !errors.Is(err, os.ErrNotExist) {
+				retErr = errors.Join(retErr, fmt.Errorf("remove temporary file: %w", err))
+			}
 		}
 	}()
 
@@ -289,7 +295,7 @@ func (s *Store) Open(name string) (io.ReadCloser, Metadata, error) {
 		return nil, Metadata{}, ErrIntegrity
 	}
 
-	return io.NopCloser(strings.NewReader(string(data))), metadata, nil
+	return io.NopCloser(bytes.NewReader(data)), metadata, nil
 }
 
 func (s *Store) Snapshot() ([]Metadata, error) {
