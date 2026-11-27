@@ -1,5 +1,30 @@
 # API and Protocols
 
+## Week 6 Process-Local Event Contract
+
+The event bus in `internal/events` is process-local. It is not a durable broker:
+events only exist in bounded in-memory subscriber queues. Every event has four
+string fields:
+
+| Field | Meaning |
+| ----- | ------- |
+| `ID` | Unique event identifier within the originating node's event history |
+| `Kind` | Subscription topic, for example `file.added` |
+| `Origin` | Node ID that originated the event |
+| `Name` | Name of the affected file |
+
+Events contain metadata only. They do not contain file bodies, credentials,
+tokens or arbitrary payloads. Each subscriber receives an independent bounded
+queue; subscribers to different topics do not receive unrelated events.
+Publishing is non-blocking. If a matching subscriber queue is full, that
+subscriber receives a dropped-newest count and the newest event is discarded
+rather than blocking publication or displacing an older queued event.
+
+Topics and event fields are limited to 128 bytes. Queue capacity is limited to
+1 through 1024 entries. A bus cannot accept new subscriptions or publications
+after closure. Cancellation and closure close only channels owned by the bus;
+buffered events may be drained before `ok == false` is observed.
+
 ## 1. Request Matrix
 
 | Request                                                     | Target status | Meaning                                             |
