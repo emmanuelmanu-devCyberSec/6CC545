@@ -1,5 +1,30 @@
 # API and Protocols
 
+## Week 6 Process-Local Event Contract
+
+The event bus in `internal/events` is process-local. It is not a durable broker:
+events only exist in bounded in-memory subscriber queues. Every event has four
+string fields:
+
+| Field | Meaning |
+| ----- | ------- |
+| `ID` | Unique event identifier within the originating node's event history |
+| `Kind` | Subscription topic, for example `file.added` |
+| `Origin` | Node ID that originated the event |
+| `Name` | Name of the affected file |
+
+Events contain metadata only. They do not contain file bodies, credentials,
+tokens or arbitrary payloads. Each subscriber receives an independent bounded
+queue; subscribers to different topics do not receive unrelated events.
+Publishing is non-blocking. If a matching subscriber queue is full, that
+subscriber receives a dropped-newest count and the newest event is discarded
+rather than blocking publication or displacing an older queued event.
+
+Topics and event fields are limited to 128 bytes. Queue capacity is limited to
+1 through 1024 entries. A bus cannot accept new subscriptions or publications
+after closure. Cancellation and closure close only channels owned by the bus;
+buffered events may be drained before `ok == false` is observed.
+
 ## 1. Request Matrix
 
 | Request                                                     | Target status | Meaning                                             |
@@ -342,43 +367,3 @@ The protocol definitions and behaviours described here are based on the Week 4 i
 - `internal/ipc/failure_test.go`: tests for oversized TCP frames, malformed and oversized UDP datagrams, incomplete TCP frame timeouts and server shutdown.
 
 The maximum encoded payload is 4096 bytes, the text limit is 512 bytes, and the protocol version is `1`, as defined in the source code.
-
-# Event Contract
-
-## 1. Event Structure
-
-For Week 6, the event system uses an `Event` structure with four fields. Each field provides information about what happened, where the event came from and which file was affected.
-
-| Field | Type | Description |
-|---|---|---|
-| `ID` | String | A unique identifier used to distinguish one event from another. |
-| `Kind` | String | Describes the type of event and is used by subscribers to receive events they are interested in. |
-| `Origin` | String | Identifies the node or component that generated the event. |
-| `Name` | String | Contains the name of the file affected by the event. |
-
-## 2. Example Event
-
-The following is an example of an event generated when a file is added:
-
-```json
-{
-  "ID": "event-001",
-  "Kind": "file.added",
-  "Origin": "node-a",
-  "Name": "alpha.txt"
-}
-```
-
-The values are examples to show how the event is structured.
-
-## 3. How Events Work
-
-The `Kind` field helps the event bus decide which subscribers should receive an event. For example, a subscriber interested in `file.added` will receive events with that topic.
-
-The `Name` field identifies the file involved. The event only carries information about what happened; it does not contain the actual file or a complete list of files.
-
-The event bus works within a single Go process. This means its channels are used for communication between components running in that process. Sending events to other nodes is handled separately through the network transport adapter.
-
-For Week 6, a `file.added` event represents successful file metadata registration. It does not mean that the actual file content has been stored. This distinction will be important in Week 7, when the event will be connected to successful content storage.
-
-Finally, when an event is successfully published, it means that it has been accepted into a subscriber's queue. It does not necessarily mean that the subscriber has already received or processed it.
