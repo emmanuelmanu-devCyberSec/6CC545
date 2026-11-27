@@ -41,6 +41,24 @@ func TestWeek01_OccupiedPort(t *testing.T) {
 	}
 }
 
+func TestCheckStageRequiresSecurityModeForSecurityMaterial(t *testing.T) {
+	err := CheckStage(config.Config{
+		JWTKeyFile: "missing.jwt",
+	})
+	if err == nil || !strings.Contains(err.Error(), "SECURITY_MODE=required") {
+		t.Fatalf("expected fail-closed security-mode error, got: %v", err)
+	}
+}
+
+func TestCheckStageTrimsRequiredSecurityMode(t *testing.T) {
+	err := CheckStage(config.Config{
+		SecurityMode: " required ",
+	})
+	if err == nil || !strings.Contains(err.Error(), "incomplete JWT configuration") {
+		t.Fatalf("expected required-mode validation, got: %v", err)
+	}
+}
+
 // TestWeek01_CancelledLifecycle checks that the application handles
 // an already-cancelled context without returning an error.
 func TestWeek01_CancelledLifecycle(t *testing.T) {

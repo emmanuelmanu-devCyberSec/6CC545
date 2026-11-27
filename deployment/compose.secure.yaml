@@ -25,7 +25,7 @@ x-node-common: &node-common
     CA_FILE: /run/secrets/ca.crt
     JWT_KEY_FILE: /run/secrets/jwt.key
     JWT_ISSUER: cw2-lab
-    JWT_AUDIENCE: cw2-lab
+    JWT_AUDIENCE: cw2-api
     SECURITY_MODE: required
     NETWORK_TIMEOUT: 2s
   healthcheck:

@@ -41,6 +41,7 @@ func RemoteFilesSecure(
 			keyFile,
 			caFile,
 			requester,
+			r.Header.Get("Authorization"),
 		)
 	})
 }

@@ -443,10 +443,18 @@ func baseWithSecurity(
 	if validator == nil {
 		mux.Handle("/v1/status", statusHandler)
 	} else {
-		mux.Handle(
-			"/v1/status",
-			security.Require(*validator, "reader", statusHandler),
-		)
+		readStatus := security.Require(*validator, "reader", statusHandler)
+		writeStatus := security.Require(*validator, "writer", statusHandler)
+		mux.Handle("/v1/status", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			switch r.Method {
+			case http.MethodGet:
+				readStatus.ServeHTTP(w, r)
+			case http.MethodPost:
+				writeStatus.ServeHTTP(w, r)
+			default:
+				statusHandler.ServeHTTP(w, r)
+			}
+		}))
 	}
 
 	// Register the peer registry endpoint.
@@ -455,10 +463,18 @@ func baseWithSecurity(
 	if validator == nil {
 		mux.Handle("/v1/peers", peersHandler)
 	} else {
-		mux.Handle(
-			"/v1/peers",
-			security.Require(*validator, "reader", peersHandler),
-		)
+		readPeers := security.Require(*validator, "reader", peersHandler)
+		writePeers := security.Require(*validator, "writer", peersHandler)
+		mux.Handle("/v1/peers", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			switch r.Method {
+			case http.MethodGet:
+				readPeers.ServeHTTP(w, r)
+			case http.MethodPost:
+				writePeers.ServeHTTP(w, r)
+			default:
+				peersHandler.ServeHTTP(w, r)
+			}
+		}))
 	}
 
 	// POST uploads a file through Store.Put.
@@ -518,37 +534,55 @@ func wireIPC(
 
 	inbox := state.NewInbox()
 
-	// Keep the existing message operations behind method-specific permissions.
-	messagesHandler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch r.Method {
-		case http.MethodGet:
-			httpapi.WriteJSON(w, http.StatusOK, inbox.Snapshot())
+	handleMessage := func(requirePeerIdentity bool) http.HandlerFunc {
+		return func(w http.ResponseWriter, r *http.Request) {
+			switch r.Method {
+			case http.MethodGet:
+				if requirePeerIdentity {
+					w.Header().Set("Allow", http.MethodPost)
+					httpapi.ErrorJSON(w, http.StatusMethodNotAllowed, "method_not_allowed")
+					return
+				}
+				httpapi.WriteJSON(w, http.StatusOK, inbox.Snapshot())
 
-		case http.MethodPost:
-			var message ipc.Message
-			if err := httpapi.DecodeOne(w, r, &message); err != nil {
-				httpapi.RejectInput(w, err)
-				return
+			case http.MethodPost:
+				var message ipc.Message
+				if err := httpapi.DecodeOne(w, r, &message); err != nil {
+					httpapi.RejectInput(w, err)
+					return
+				}
+
+				if err := message.Validate(); err != nil {
+					httpapi.ErrorJSON(w, http.StatusBadRequest, "invalid_message")
+					return
+				}
+
+				if requirePeerIdentity {
+					peerID, ok := peerCertificateID(r)
+					claims, hasClaims := security.ClaimsFromContext(r.Context())
+					if !ok || !hasClaims || peerID != message.NodeID ||
+						claims.Subject != peerID {
+						httpapi.ErrorJSON(w, http.StatusForbidden, "peer_identity_mismatch")
+						return
+					}
+				}
+
+				added := inbox.RecordIfNew(message)
+
+				httpapi.WriteJSON(w, http.StatusAccepted, map[string]bool{
+					"accepted":  true,
+					"duplicate": !added,
+				})
+
+			default:
+				w.Header().Set("Allow", "GET, POST")
+				httpapi.ErrorJSON(w, http.StatusMethodNotAllowed, "method_not_allowed")
 			}
-
-			if err := message.Validate(); err != nil {
-				httpapi.ErrorJSON(w, http.StatusBadRequest, "invalid_message")
-				return
-			}
-
-			added := inbox.RecordIfNew(message)
-
-			httpapi.WriteJSON(w, http.StatusAccepted, map[string]bool{
-				"accepted":  true,
-				"duplicate": !added,
-			})
-
-		default:
-			httpapi.ErrorJSON(w, http.StatusMethodNotAllowed, "method_not_allowed")
 		}
-	})
+	}
 
 	// Readers may retrieve messages, while writers may submit new messages.
+	messagesHandler := handleMessage(false)
 	readMessages := security.Require(validator, "reader", messagesHandler)
 	writeMessages := security.Require(validator, "writer", messagesHandler)
 
@@ -569,8 +603,11 @@ func wireIPC(
 	// Preserve the existing public API endpoint.
 	mux.Handle("/v1/messages", messageRoute)
 
-	// Expose the same JWT-protected endpoint through private peer HTTPS.
-	peerMux.Handle("/v1/messages", messageRoute)
+	// Peer messages require mTLS identity to match both the message and token.
+	peerMux.Handle(
+		"/v1/messages",
+		security.Require(validator, "writer", handleMessage(true)),
+	)
 
 	// Cancel the services and close their listeners before waiting
 	// for their goroutines to finish.
@@ -646,12 +683,39 @@ func wireIPC(
 	return cleanup, nil
 }
 
+func peerCertificateID(r *http.Request) (string, bool) {
+	if r.TLS == nil ||
+		len(r.TLS.VerifiedChains) == 0 ||
+		len(r.TLS.PeerCertificates) == 0 {
+		return "", false
+	}
+
+	for _, uri := range r.TLS.PeerCertificates[0].URIs {
+		if uri.Scheme != "spiffe" || uri.Host != "cw2.local" ||
+			uri.RawQuery != "" || uri.Fragment != "" {
+			continue
+		}
+
+		id := strings.TrimPrefix(uri.Path, "/")
+		if config.ValidID(id) && !strings.Contains(id, "/") {
+			return id, true
+		}
+	}
+
+	return "", false
+}
+
 // CheckStage validates required security material before the node starts.
 func CheckStage(c config.Config) error {
 	mode := strings.TrimSpace(c.SecurityMode)
 
 	if mode == "" {
-		// Preserve the existing legacy mode for earlier coursework tests.
+		if c.JWTKeyFile != "" || c.JWTIssuer != "" || c.JWTAudience != "" ||
+			c.TLSCertFile != "" || c.TLSKeyFile != "" || c.CAFile != "" {
+			return fmt.Errorf("security startup: security credentials require SECURITY_MODE=required")
+		}
+
+		// Preserve the existing credential-free lifecycle tests.
 		return nil
 	}
 
@@ -938,6 +1002,7 @@ func Wire(
 			NodeID:              c.ID,
 			Catalog:             cat,
 			RequirePeerIdentity: true,
+			TokenValidator:      &validator,
 		})
 
 		grpcDone = make(chan struct{})

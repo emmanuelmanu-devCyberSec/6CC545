@@ -10,25 +10,31 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials"
 	"google.golang.org/grpc/credentials/insecure"
+	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 )
 
 // Fetch preserves the original loopback teaching client.
 func Fetch(ctx context.Context, address, requester string, timeout time.Duration) (*pb.ListFilesResponse, error) {
-	return fetch(ctx, address, requester, timeout, insecure.NewCredentials())
+	return fetch(ctx, address, requester, timeout, insecure.NewCredentials(), "")
 }
 
-// FetchSecure connects using mutual TLS and verifies the expected server identity.
-func FetchSecure(ctx context.Context, address, requester string, timeout time.Duration, certFile, keyFile, caFile, serverName string) (*pb.ListFilesResponse, error) {
+// FetchSecure connects using mutual TLS and sends a per-call bearer token.
+func FetchSecure(ctx context.Context, address, requester string, timeout time.Duration, certFile, keyFile, caFile, serverName, authorization string) (*pb.ListFilesResponse, error) {
+	token, err := security.ParseBearerToken([]string{authorization})
+	if err != nil {
+		return nil, status.Error(codes.Unauthenticated, "valid bearer token required")
+	}
+
 	tlsConfig, err := security.ClientTLS(certFile, keyFile, caFile, serverName)
 	if err != nil {
 		return nil, status.Errorf(codes.Unauthenticated, "configure gRPC TLS: %v", err)
 	}
 
-	return fetch(ctx, address, requester, timeout, credentials.NewTLS(tlsConfig))
+	return fetch(ctx, address, requester, timeout, credentials.NewTLS(tlsConfig), token)
 }
 
-func fetch(ctx context.Context, address, requester string, timeout time.Duration, transport credentials.TransportCredentials) (*pb.ListFilesResponse, error) {
+func fetch(ctx context.Context, address, requester string, timeout time.Duration, transport credentials.TransportCredentials, bearerToken string) (*pb.ListFilesResponse, error) {
 	if address == "" {
 		return nil, status.Error(codes.InvalidArgument, "empty server address")
 	}
@@ -38,6 +44,13 @@ func fetch(ctx context.Context, address, requester string, timeout time.Duration
 
 	opCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
+
+	if bearerToken != "" {
+		opCtx = metadata.NewOutgoingContext(
+			opCtx,
+			metadata.Pairs("authorization", "Bearer "+bearerToken),
+		)
+	}
 
 	conn, err := grpc.NewClient(
 		address,

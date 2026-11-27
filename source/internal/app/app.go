@@ -8,6 +8,7 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"strings"
 	"time"
 
 	"example.edu/6cc545/cw1/internal/config"
@@ -34,7 +35,7 @@ func Run(ctx context.Context, c config.Config) error {
 
 	// Prepare HTTPS before opening the listener when security is required.
 	var httpTLSConfig *tls.Config
-	if c.SecurityMode == "required" {
+	if strings.TrimSpace(c.SecurityMode) == "required" {
 		var err error
 		httpTLSConfig, err = security.ServerTLS(
 			c.TLSCertFile,

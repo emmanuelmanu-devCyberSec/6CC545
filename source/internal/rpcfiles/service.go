@@ -2,13 +2,16 @@ package rpcfiles
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	pb "example.edu/6cc545/cw1/api/files/v1"
 	"example.edu/6cc545/cw1/internal/config"
 	"example.edu/6cc545/cw1/internal/model"
+	"example.edu/6cc545/cw1/internal/security"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials"
+	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/peer"
 	"google.golang.org/grpc/status"
 )
@@ -22,6 +25,32 @@ type Service struct {
 	NodeID              string
 	Catalog             Catalog
 	RequirePeerIdentity bool
+	TokenValidator      *security.TokenValidator
+}
+
+func verifyCallToken(ctx context.Context, validator *security.TokenValidator) error {
+	if validator == nil {
+		return status.Error(codes.Unauthenticated, "RPC token validation is not configured")
+	}
+
+	md, ok := metadata.FromIncomingContext(ctx)
+	if !ok {
+		return status.Error(codes.Unauthenticated, "bearer token required")
+	}
+
+	rawToken, err := security.ParseBearerToken(md.Get("authorization"))
+	if err != nil {
+		return status.Error(codes.Unauthenticated, "valid bearer token required")
+	}
+
+	if _, err := validator.Validate(rawToken, "reader"); err != nil {
+		if errors.Is(err, security.ErrForbidden) {
+			return status.Error(codes.PermissionDenied, "reader permission required")
+		}
+		return status.Error(codes.Unauthenticated, "invalid bearer token")
+	}
+
+	return nil
 }
 
 // verifyPeerIdentity checks that the request's claimed node ID matches
@@ -66,8 +95,11 @@ func (s *Service) ListFiles(
 	}
 
 	// Production instances require the claimed requester ID to match
-	// the identity authenticated by the mTLS connection.
+	// the identity authenticated by mTLS and a valid reader token per call.
 	if s.RequirePeerIdentity {
+		if err := verifyCallToken(ctx, s.TokenValidator); err != nil {
+			return nil, err
+		}
 		if err := verifyPeerIdentity(ctx, r.GetRequesterId()); err != nil {
 			return nil, err
 		}
