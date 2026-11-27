@@ -9,7 +9,6 @@ import (
 	"strings"
 )
 
-var ErrNotImplemented = fmt.Errorf("TODO W09: security control not implemented")
 var ErrUnauthenticated = fmt.Errorf("unauthenticated")
 var ErrForbidden = fmt.Errorf("forbidden")
 

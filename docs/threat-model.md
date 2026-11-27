@@ -53,7 +53,10 @@ The following table shows how I intend to protect the main operations:
 | Minimal health response | HTTPS without sensitive information | No token required |
 | REST list or read | Verified HTTPS and valid JWT | Reader or writer |
 | REST write | Verified HTTPS and valid JWT | Writer only |
-| Protected peer RPC or transfer | Verified mTLS identity and operation authorisation, with the required token or approved equivalent | Depends on the operation |
+| gRPC `ListFiles` | Verified mTLS identity and a valid JWT `reader` token | The request's node ID must match the certificate URI SAN. |
+| Private peer message | Verified mTLS identity and JWT `writer` token | Certificate identity, token subject and message node ID must match. |
+| Peer announcement | Verified mTLS identity | The announced node ID must match the certificate URI SAN. |
+| Peer file transfer | Verified mTLS identity and registered online peer | The certificate URI SAN identifies the requesting peer. |
 | Local token generation | Access to the private JWT signing-key file | Authorised local access |
 
 For communication between nodes, the certificate identity must also match the node identity being claimed. For example, if a connection is authenticated as node A, the application must not accept a request claiming that the sender is node B.

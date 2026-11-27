@@ -1,4 +1,5 @@
 /secrets/
+/secrets-fresh/
 /.env
 /source/bin/
 /source/*.exe

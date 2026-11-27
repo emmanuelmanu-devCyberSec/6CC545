@@ -172,3 +172,138 @@ Use TASKS.md, docs/cw2-integration.md, docs/evidence-record-cw2.md and the Week 
 workbook together. Suggested designs may be adapted if the assessment's observable
 requirements remain satisfied and the differences are justified.
 
+# Week 7 student wireframe
+
+## Concurrent verified file storage
+
+This is an add-on overlay for your existing CW1 project, not a replacement repository.
+Work in your existing `source/` folder with module `example.edu/6cc545/cw1`.
+Keep all completed earlier work. Read MERGE.md before copying anything.
+
+The `project/` folder contains cumulative starter templates. Assessed behaviour is
+deliberately incomplete at TODOs. Supplied infrastructure compiles when dependencies
+are installed; acceptance tests fail until you implement the contracts. Never submit
+an unimplemented starter as a functioning milestone.
+
+## Run from source
+
+```sh
+go test ./internal/events ./internal/storage -count=1
+go test -tags acceptance ./internal/events ./internal/storage -count=1 -timeout 30s
+go test -race -tags acceptance ./internal/events ./internal/storage -count=1 -timeout 60s
+```
+
+The first command checks allocation/supplied safety scaffolding only. The second and
+third exercise student functions. Run inherited CW1 tests too. For final submission,
+run `go test ./...`, `go test -tags acceptance ./...`, `go test -race -tags acceptance ./...`
+and `go vet ./...` from your integrated project using the supported lab toolchain.
+
+Expected starter outcome: ordinary smoke checks pass; acceptance reports TODO/error
+failures. After implementation, acceptance must pass and the live node evidence must
+also show the required behaviour. Do not delete, skip or weaken tests to turn them green.
+
+Use TASKS.md, docs/cw2-integration.md, docs/evidence-record-cw2.md and the Week 7
+workbook together. Suggested designs may be adapted if the assessment's observable
+requirements remain satisfied and the differences are justified.
+
+# Week 8 student wireframe
+
+## Containerised components and deployment
+
+This is an add-on overlay for your existing CW1 project, not a replacement repository.
+Work in your existing `source/` folder with module `example.edu/6cc545/cw1`.
+Keep all completed earlier work. Read MERGE.md before copying anything.
+
+The `project/` folder contains cumulative starter templates. Assessed behaviour is
+deliberately incomplete at TODOs. Supplied infrastructure compiles when dependencies
+are installed; acceptance tests fail until you implement the contracts. Never submit
+an unimplemented starter as a functioning milestone.
+
+## Run from source
+
+```sh
+go test ./internal/events ./internal/storage -count=1
+go test -tags acceptance ./internal/events ./internal/storage -count=1 -timeout 30s
+go test -race -tags acceptance ./internal/events ./internal/storage -count=1 -timeout 60s
+```
+
+The first command checks allocation/supplied safety scaffolding only. The second and
+third exercise student functions. Run inherited CW1 tests too. For final submission,
+run `go test ./...`, `go test -tags acceptance ./...`, `go test -race -tags acceptance ./...`
+and `go vet ./...` from your integrated project using the supported lab toolchain.
+
+Expected starter outcome: ordinary smoke checks pass; acceptance reports TODO/error
+failures. After implementation, acceptance must pass and the live node evidence must
+also show the required behaviour. Do not delete, skip or weaken tests to turn them green.
+
+Use TASKS.md, docs/cw2-integration.md, docs/evidence-record-cw2.md and the Week 8
+workbook together. Suggested designs may be adapted if the assessment's observable
+requirements remain satisfied and the differences are justified.
+
+# Week 9 student wireframe
+
+## TLS authentication and role permissions
+
+This is an add-on overlay for your existing CW1 project, not a replacement repository.
+Work in your existing `source/` folder with module `example.edu/6cc545/cw1`.
+Keep all completed earlier work. Read MERGE.md before copying anything.
+
+The `project/` folder contains cumulative starter templates. Assessed behaviour is
+deliberately incomplete at TODOs. Supplied infrastructure compiles when dependencies
+are installed; acceptance tests fail until you implement the contracts. Never submit
+an unimplemented starter as a functioning milestone.
+
+## Run from source
+
+```sh
+go test ./internal/events ./internal/storage ./internal/security -count=1
+go test -tags acceptance ./internal/events ./internal/storage ./internal/security -count=1 -timeout 30s
+go test -race -tags acceptance ./internal/events ./internal/storage ./internal/security -count=1 -timeout 60s
+```
+
+The first command checks allocation/supplied safety scaffolding only. The second and
+third exercise student functions. Run inherited CW1 tests too. For final submission,
+run `go test ./...`, `go test -tags acceptance ./...`, `go test -race -tags acceptance ./...`
+and `go vet ./...` from your integrated project using the supported lab toolchain.
+
+Expected starter outcome: ordinary smoke checks pass; acceptance reports TODO/error
+failures. After implementation, acceptance must pass and the live node evidence must
+also show the required behaviour. Do not delete, skip or weaken tests to turn them green.
+
+Use TASKS.md, docs/cw2-integration.md, docs/evidence-record-cw2.md and the Week 9
+workbook together. Suggested designs may be adapted if the assessment's observable
+requirements remain satisfied and the differences are justified.
+
+# Week 10 student wireframe
+
+## Peer membership transfer and synchronisation
+
+This is an add-on overlay for your existing CW1 project, not a replacement repository.
+Work in your existing `source/` folder with module `example.edu/6cc545/cw1`.
+Keep all completed earlier work. Read MERGE.md before copying anything.
+
+The `project/` folder contains cumulative starter templates. Assessed behaviour is
+deliberately incomplete at TODOs. Supplied infrastructure compiles when dependencies
+are installed; acceptance tests fail until you implement the contracts. Never submit
+an unimplemented starter as a functioning milestone.
+
+## Run from source
+
+```sh
+go test ./internal/events ./internal/storage ./internal/security ./internal/membership ./internal/transfer ./internal/syncstate -count=1
+go test -tags acceptance ./internal/events ./internal/storage ./internal/security ./internal/membership ./internal/transfer ./internal/syncstate -count=1 -timeout 30s
+go test -race -tags acceptance ./internal/events ./internal/storage ./internal/security ./internal/membership ./internal/transfer ./internal/syncstate -count=1 -timeout 60s
+```
+
+The first command checks allocation/supplied safety scaffolding only. The second and
+third exercise student functions. Run inherited CW1 tests too. For final submission,
+run `go test ./...`, `go test -tags acceptance ./...`, `go test -race -tags acceptance ./...`
+and `go vet ./...` from your integrated project using the supported lab toolchain.
+
+Expected starter outcome: ordinary smoke checks pass; acceptance reports TODO/error
+failures. After implementation, acceptance must pass and the live node evidence must
+also show the required behaviour. Do not delete, skip or weaken tests to turn them green.
+
+Use TASKS.md, docs/cw2-integration.md, docs/evidence-record-cw2.md and the Week 10
+workbook together. Suggested designs may be adapted if the assessment's observable
+requirements remain satisfied and the differences are justified.

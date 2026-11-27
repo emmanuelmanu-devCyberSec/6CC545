@@ -86,6 +86,20 @@ func (v TokenValidator) Validate(raw, requiredRole string) (Claims, error) {
 	return claims, nil
 }
 
+// ParseBearerToken accepts exactly one bearer credential header.
+func ParseBearerToken(values []string) (string, error) {
+	if len(values) != 1 {
+		return "", fmt.Errorf("%w: exactly one bearer credential is required", ErrUnauthenticated)
+	}
+
+	parts := strings.Fields(values[0])
+	if len(parts) != 2 || !strings.EqualFold(parts[0], "Bearer") || len(parts[1]) > 8*1024 {
+		return "", fmt.Errorf("%w: invalid bearer credential", ErrUnauthenticated)
+	}
+
+	return parts[1], nil
+}
+
 // Require validates the Bearer token before passing the request to the handler.
 // Rejection logs contain the node, operation and reason category, never credentials.
 func Require(v TokenValidator, requiredRole string, next http.Handler) http.Handler {
@@ -106,19 +120,13 @@ func Require(v TokenValidator, requiredRole string, next http.Handler) http.Hand
 			http.Error(w, http.StatusText(status), status)
 		}
 
-		headers := r.Header.Values("Authorization")
-		if len(headers) != 1 {
-			reject(http.StatusUnauthorized, "missing_or_multiple_authorization_headers")
-			return
-		}
-
-		parts := strings.Fields(headers[0])
-		if len(parts) != 2 || !strings.EqualFold(parts[0], "Bearer") {
+		rawToken, err := ParseBearerToken(r.Header.Values("Authorization"))
+		if err != nil {
 			reject(http.StatusUnauthorized, "invalid_authorization_header")
 			return
 		}
 
-		claims, err := v.Validate(parts[1], requiredRole)
+		claims, err := v.Validate(rawToken, requiredRole)
 		if err != nil {
 			if errors.Is(err, ErrForbidden) {
 				reject(http.StatusForbidden, "insufficient_role")

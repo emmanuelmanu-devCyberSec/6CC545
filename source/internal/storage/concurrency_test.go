@@ -281,3 +281,127 @@ func TestCancelledWriteDoesNotHoldStoreLock(t *testing.T) {
 		t.Fatal("store lock appears to remain held after cancellation")
 	}
 }
+
+type errorReader struct {
+	err error
+}
+
+func (r errorReader) Read([]byte) (int, error) {
+	return 0, r.err
+}
+
+func TestPutZeroByteAndFailedReplacementInputs(t *testing.T) {
+	dir := t.TempDir()
+	s, err := New(dir, 1024)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	ctx := context.Background()
+	empty := []byte{}
+	emptyMeta, err := s.Put(
+		ctx,
+		"empty.bin",
+		bytes.NewReader(empty),
+		0,
+		concurrencyDigest(empty),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	emptyRead, gotEmptyMeta, err := s.Open("empty.bin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	emptyContents, readErr := io.ReadAll(emptyRead)
+	closeErr := emptyRead.Close()
+	if readErr != nil || closeErr != nil ||
+		len(emptyContents) != 0 || gotEmptyMeta != emptyMeta {
+		t.Fatalf("zero-byte round trip failed: metadata=%+v read=%v close=%v", gotEmptyMeta, readErr, closeErr)
+	}
+
+	original := []byte("previous committed version")
+	if _, err := s.Put(
+		ctx,
+		"preserved.bin",
+		bytes.NewReader(original),
+		int64(len(original)),
+		concurrencyDigest(original),
+	); err != nil {
+		t.Fatal(err)
+	}
+
+	readErrSentinel := errors.New("source reader failed")
+	cases := []struct {
+		name   string
+		reader io.Reader
+		size   int64
+		sha    string
+		want   error
+	}{
+		{
+			name:   "short body",
+			reader: bytes.NewReader([]byte("short")),
+			size:   6,
+			sha:    concurrencyDigest([]byte("longer")),
+			want:   ErrIntegrity,
+		},
+		{
+			name:   "reader failure",
+			reader: errorReader{err: readErrSentinel},
+			size:   1,
+			sha:    concurrencyDigest([]byte("x")),
+			want:   readErrSentinel,
+		},
+		{
+			name:   "negative expected size",
+			reader: bytes.NewReader([]byte("x")),
+			size:   -1,
+			sha:    concurrencyDigest([]byte("x")),
+			want:   ErrIntegrity,
+		},
+		{
+			name:   "malformed digest",
+			reader: bytes.NewReader([]byte("x")),
+			size:   1,
+			sha:    "not-a-digest",
+			want:   ErrIntegrity,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := s.Put(ctx, "preserved.bin", tc.reader, tc.size, tc.sha)
+			if !errors.Is(err, tc.want) {
+				t.Fatalf("Put error = %v, want %v", err, tc.want)
+			}
+
+			opened, metadata, err := s.Open("preserved.bin")
+			if err != nil {
+				t.Fatal(err)
+			}
+			actual, readErr := io.ReadAll(opened)
+			closeErr := opened.Close()
+			if readErr != nil {
+				t.Fatal(readErr)
+			}
+			if closeErr != nil {
+				t.Fatal(closeErr)
+			}
+			if !bytes.Equal(actual, original) ||
+				metadata.Size != int64(len(original)) ||
+				metadata.SHA256 != concurrencyDigest(original) {
+				t.Fatal("failed replacement changed the committed version")
+			}
+		})
+	}
+
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 2 {
+		t.Fatalf("temporary files leaked: %v", entries)
+	}
+}

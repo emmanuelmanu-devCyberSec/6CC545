@@ -171,6 +171,7 @@ func startFileReconciliation(
 	store *storage.Store,
 	bus *events.Bus,
 	nameLocks *syncstate.NameLocks,
+	jwtKey []byte,
 ) (func(context.Context) error, error) {
 	// Subscribe to file-added events to trigger reconciliation.
 	sub, err := bus.Subscribe("file.added")
@@ -246,6 +247,7 @@ func startFileReconciliation(
 							store,
 							bus,
 							nameLocks,
+							jwtKey,
 						)
 
 						if syncErr == nil || workerCtx.Err() != nil {
@@ -337,6 +339,7 @@ func reconcilePeer(
 	store *storage.Store,
 	bus *events.Bus,
 	nameLocks *syncstate.NameLocks,
+	jwtKey []byte,
 ) error {
 	// Resolve the peer from the current membership registry.
 	peer, err := reg.Get(peerID)
@@ -346,6 +349,17 @@ func reconcilePeer(
 
 	if peer.Status == "offline" {
 		return nil
+	}
+
+	// Create a short-lived writer token for the authenticated gRPC request.
+	token, err := makeWriterToken(
+		c.ID,
+		jwtKey,
+		c.JWTIssuer,
+		c.JWTAudience,
+	)
+	if err != nil {
+		return fmt.Errorf("create reconciliation token: %w", err)
 	}
 
 	// Fetch remote metadata over the authenticated gRPC connection.
@@ -358,6 +372,7 @@ func reconcilePeer(
 		c.TLSKeyFile,
 		c.CAFile,
 		peer.ID,
+		"Bearer "+token,
 	)
 	if err != nil {
 		return fmt.Errorf("fetch peer metadata: %w", err)
@@ -623,10 +638,8 @@ func reconcilePeer(
 
 }
 
-// loadSeed registers the seed metadata and publishes one local event
-// for each registered record. The forwarding worker must be running
-// before this function is called so it can receive these events.
-func loadSeed(c *state.Catalog, path string, bus *events.Bus, origin string) error {
+// loadSeed registers metadata only; it does not imply that file contents exist.
+func loadSeed(c *state.Catalog, path string) error {
 	if path == "" {
 		return nil
 	}
@@ -650,26 +663,10 @@ func loadSeed(c *state.Catalog, path string, bus *events.Bus, origin string) err
 		return err
 	}
 
-	// Register all metadata before publishing any file.added events.
-	if err = c.Replace(data); err != nil {
-		return err
-	}
-
-	// Publish one metadata event for each successfully registered record.
-	for i, file := range data {
-		event := events.Event{
-			ID:     fmt.Sprintf("%s-file-%d", origin, i+1),
-			Kind:   "file.added",
-			Origin: origin,
-			Name:   file.Name,
-		}
-
-		if _, err = bus.Publish(event); err != nil {
-			return fmt.Errorf("publish file metadata event: %w", err)
-		}
-	}
-
-	return nil
+	// Preserve metadata recovered from committed storage while adding seed-only
+	// records. Replace validates the combined catalogue atomically.
+	data = append(c.Snapshot(), data...)
+	return c.Replace(data)
 }
 
 // forwardFileAdded converts a local file.added event into an IPC notification
@@ -962,10 +959,18 @@ func baseWithSecurity(
 	if validator == nil {
 		mux.Handle("/v1/status", statusHandler)
 	} else {
-		mux.Handle(
-			"/v1/status",
-			security.Require(*validator, "reader", statusHandler),
-		)
+		readStatus := security.Require(*validator, "reader", statusHandler)
+		writeStatus := security.Require(*validator, "writer", statusHandler)
+		mux.Handle("/v1/status", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			switch r.Method {
+			case http.MethodGet:
+				readStatus.ServeHTTP(w, r)
+			case http.MethodPost:
+				writeStatus.ServeHTTP(w, r)
+			default:
+				statusHandler.ServeHTTP(w, r)
+			}
+		}))
 	}
 
 	// Register the peer registry endpoint.
@@ -974,10 +979,18 @@ func baseWithSecurity(
 	if validator == nil {
 		mux.Handle("/v1/peers", peersHandler)
 	} else {
-		mux.Handle(
-			"/v1/peers",
-			security.Require(*validator, "reader", peersHandler),
-		)
+		readPeers := security.Require(*validator, "reader", peersHandler)
+		writePeers := security.Require(*validator, "writer", peersHandler)
+		mux.Handle("/v1/peers", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			switch r.Method {
+			case http.MethodGet:
+				readPeers.ServeHTTP(w, r)
+			case http.MethodPost:
+				writePeers.ServeHTTP(w, r)
+			default:
+				peersHandler.ServeHTTP(w, r)
+			}
+		}))
 	}
 
 	// POST uploads a file through Store.Put.
@@ -1054,37 +1067,55 @@ func wireIPC(
 
 	inbox := state.NewInbox()
 
-	// Keep the existing message operations behind method-specific permissions.
-	messagesHandler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch r.Method {
-		case http.MethodGet:
-			httpapi.WriteJSON(w, http.StatusOK, inbox.Snapshot())
+	handleMessage := func(requirePeerIdentity bool) http.HandlerFunc {
+		return func(w http.ResponseWriter, r *http.Request) {
+			switch r.Method {
+			case http.MethodGet:
+				if requirePeerIdentity {
+					w.Header().Set("Allow", http.MethodPost)
+					httpapi.ErrorJSON(w, http.StatusMethodNotAllowed, "method_not_allowed")
+					return
+				}
+				httpapi.WriteJSON(w, http.StatusOK, inbox.Snapshot())
 
-		case http.MethodPost:
-			var message ipc.Message
-			if err := httpapi.DecodeOne(w, r, &message); err != nil {
-				httpapi.RejectInput(w, err)
-				return
+			case http.MethodPost:
+				var message ipc.Message
+				if err := httpapi.DecodeOne(w, r, &message); err != nil {
+					httpapi.RejectInput(w, err)
+					return
+				}
+
+				if err := message.Validate(); err != nil {
+					httpapi.ErrorJSON(w, http.StatusBadRequest, "invalid_message")
+					return
+				}
+
+				if requirePeerIdentity {
+					peerID, ok := peerCertificateID(r)
+					claims, hasClaims := security.ClaimsFromContext(r.Context())
+					if !ok || !hasClaims || peerID != message.NodeID ||
+						claims.Subject != peerID {
+						httpapi.ErrorJSON(w, http.StatusForbidden, "peer_identity_mismatch")
+						return
+					}
+				}
+
+				added := inbox.RecordIfNew(message)
+
+				httpapi.WriteJSON(w, http.StatusAccepted, map[string]bool{
+					"accepted":  true,
+					"duplicate": !added,
+				})
+
+			default:
+				w.Header().Set("Allow", "GET, POST")
+				httpapi.ErrorJSON(w, http.StatusMethodNotAllowed, "method_not_allowed")
 			}
-
-			if err := message.Validate(); err != nil {
-				httpapi.ErrorJSON(w, http.StatusBadRequest, "invalid_message")
-				return
-			}
-
-			added := inbox.RecordIfNew(message)
-
-			httpapi.WriteJSON(w, http.StatusAccepted, map[string]bool{
-				"accepted":  true,
-				"duplicate": !added,
-			})
-
-		default:
-			httpapi.ErrorJSON(w, http.StatusMethodNotAllowed, "method_not_allowed")
 		}
-	})
+	}
 
 	// Readers may retrieve messages, while writers may submit new messages.
+	messagesHandler := handleMessage(false)
 	readMessages := security.Require(validator, "reader", messagesHandler)
 	writeMessages := security.Require(validator, "writer", messagesHandler)
 
@@ -1105,8 +1136,11 @@ func wireIPC(
 	// Preserve the existing public API endpoint.
 	mux.Handle("/v1/messages", messageRoute)
 
-	// Expose the same JWT-protected endpoint through private peer HTTPS.
-	peerMux.Handle("/v1/messages", messageRoute)
+	// Peer messages require mTLS identity to match both the message and token.
+	peerMux.Handle(
+		"/v1/messages",
+		security.Require(validator, "writer", handleMessage(true)),
+	)
 
 	// Cancel the services and close their listeners before waiting
 	// for their goroutines to finish.
@@ -1199,12 +1233,39 @@ func wireIPC(
 	return cleanup, nil
 }
 
+func peerCertificateID(r *http.Request) (string, bool) {
+	if r.TLS == nil ||
+		len(r.TLS.VerifiedChains) == 0 ||
+		len(r.TLS.PeerCertificates) == 0 {
+		return "", false
+	}
+
+	for _, uri := range r.TLS.PeerCertificates[0].URIs {
+		if uri.Scheme != "spiffe" || uri.Host != "cw2.local" ||
+			uri.RawQuery != "" || uri.Fragment != "" {
+			continue
+		}
+
+		id := strings.TrimPrefix(uri.Path, "/")
+		if config.ValidID(id) && !strings.Contains(id, "/") {
+			return id, true
+		}
+	}
+
+	return "", false
+}
+
 // CheckStage validates required security material before the node starts.
 func CheckStage(c config.Config) error {
 	mode := strings.TrimSpace(c.SecurityMode)
 
 	if mode == "" {
-		// Preserve the existing legacy mode for earlier coursework tests.
+		if c.JWTKeyFile != "" || c.JWTIssuer != "" || c.JWTAudience != "" ||
+			c.TLSCertFile != "" || c.TLSKeyFile != "" || c.CAFile != "" {
+			return fmt.Errorf("security startup: security credentials require SECURITY_MODE=required")
+		}
+
+		// Preserve the existing credential-free lifecycle tests.
 		return nil
 	}
 
@@ -1303,9 +1364,8 @@ func gossipTargetFromAnnouncement(
 	return target, nil
 }
 
-// makeGossipToken creates the short-lived writer token required by the
-// protected peer gossip endpoint.
-func makeGossipToken(
+// makeWriterToken creates a short-lived token for authenticated peer requests.
+func makeWriterToken(
 	localID string,
 	key []byte,
 	issuer string,
@@ -1382,7 +1442,7 @@ func gossipCall(
 		return nil, errors.New("gossip request exceeds size limit")
 	}
 
-	token, err := makeGossipToken(
+	token, err := makeWriterToken(
 		c.ID,
 		jwtKey,
 		c.JWTIssuer,
@@ -1756,7 +1816,20 @@ func Wire(
 	// Both listeners share the same protected peer message handler.
 	peerMux := http.NewServeMux()
 
-	// Start the forwarding worker before publishing seed events.
+	if err := loadSeed(cat, c.Seed); err != nil {
+		shutdownCtx, shutdownCancel := context.WithTimeout(
+			context.Background(),
+			c.Timeout,
+		)
+		defer shutdownCancel()
+
+		_ = stopConsumers(shutdownCtx)
+		_ = bus.Close()
+
+		return nil, fmt.Errorf("load seed metadata: %w", err)
+	}
+
+	// Start the forwarding worker after loading metadata-only seeds.
 	forwardCtx, cancelForward := context.WithCancel(ctx)
 	var forwardWG sync.WaitGroup
 
@@ -1879,6 +1952,7 @@ func Wire(
 			NodeID:              c.ID,
 			Catalog:             cat,
 			RequirePeerIdentity: true,
+			TokenValidator:      &validator,
 		})
 
 		grpcDone = make(chan struct{})
@@ -2010,6 +2084,7 @@ func Wire(
 		store,
 		bus,
 		nameLocks,
+		jwtKey,
 	)
 	if err != nil {
 		// Stop gossip if reconciliation cannot be started.

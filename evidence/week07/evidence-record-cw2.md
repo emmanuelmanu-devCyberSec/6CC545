@@ -4,7 +4,7 @@ Student number: 100862618
 
 Week and task: Week 7, CW2 Tasks 7.3–7.8
 
-Immutable tag and full commit hash: To be added after creating and verifying the checkpoint tag.
+Immutable tag and full commit hash: `week07` (annotated), `c28b62463825a75a236bcbf9ba93023ff56ea2f7`.
 
 Date/time and timezone: 5 November 2026, 7:00 pm, Africa/Accra (UTC+00:00).
 
@@ -18,7 +18,7 @@ Student number: 100862618
 
 Week and task: Week 7, Tasks 7.3–7.4: Storage reads and snapshots
 
-Immutable tag and full commit hash: To be added after creating and verifying the checkpoint tag.
+Immutable tag and full commit hash: `week07` (annotated), `c28b62463825a75a236bcbf9ba93023ff56ea2f7`.
 
 Date/time and timezone: 5 November 2026, 7:00 pm, Africa/Accra (UTC+00:00).
 
@@ -58,7 +58,7 @@ Student number: 100862618
 
 Week and task: Week 7, Task 7.5: Concurrent storage operations
 
-Immutable tag and full commit hash: To be added after creating and verifying the checkpoint tag.
+Immutable tag and full commit hash: `week07` (annotated), `c28b62463825a75a236bcbf9ba93023ff56ea2f7`.
 
 Date/time and timezone: 5 November 2026, 7:00 pm, Africa/Accra (UTC+00:00).
 
@@ -98,7 +98,7 @@ Student number: 100862618
 
 Week and task: Week 7, Task 7.6: Publish/subscribe event integration
 
-Immutable tag and full commit hash: To be added after creating and verifying the checkpoint tag.
+Immutable tag and full commit hash: `week07` (annotated), `c28b62463825a75a236bcbf9ba93023ff56ea2f7`.
 
 Date/time and timezone: 5 November 2026, 7:00 pm, Africa/Accra (UTC+00:00).
 
@@ -138,7 +138,7 @@ Student number: 100862618
 
 Week and task: Week 7, Task 7.7: Storage unit tests
 
-Immutable tag and full commit hash: To be added after creating and verifying the checkpoint tag.
+Immutable tag and full commit hash: `week07` (annotated), `c28b62463825a75a236bcbf9ba93023ff56ea2f7`.
 
 Date/time and timezone: 5 November 2026, 7:00 pm, Africa/Accra (UTC+00:00).
 
@@ -178,7 +178,7 @@ Student number: 100862618
 
 Week and task: Week 7, Task 7.7: Storage acceptance tests
 
-Immutable tag and full commit hash: To be added after creating and verifying the checkpoint tag.
+Immutable tag and full commit hash: `week07` (annotated), `c28b62463825a75a236bcbf9ba93023ff56ea2f7`.
 
 Date/time and timezone: 5 November 2026, 7:00 pm, Africa/Accra (UTC+00:00).
 
@@ -218,7 +218,7 @@ Student number: 100862618
 
 Week and task: Week 7, Task 7.7: Storage race detection
 
-Immutable tag and full commit hash: To be added after creating and verifying the checkpoint tag.
+Immutable tag and full commit hash: `week07` (annotated), `c28b62463825a75a236bcbf9ba93023ff56ea2f7`.
 
 Date/time and timezone: 5 November 2026, 7:00 pm, Africa/Accra (UTC+00:00).
 
@@ -258,7 +258,7 @@ Student number: 100862618
 
 Week and task: Week 7, Task 7.8: Full repository test suite
 
-Immutable tag and full commit hash: To be added after creating and verifying the checkpoint tag.
+Immutable tag and full commit hash: `week07` (annotated), `c28b62463825a75a236bcbf9ba93023ff56ea2f7`.
 
 Date/time and timezone: 5 November 2026, 7:00 pm, Africa/Accra (UTC+00:00).
 
@@ -312,7 +312,7 @@ Student number: 100862618
 
 Week and task: Week 7, Task 7.8: Full repository race detection
 
-Immutable tag and full commit hash: To be added after creating and verifying the checkpoint tag.
+Immutable tag and full commit hash: `week07` (annotated), `c28b62463825a75a236bcbf9ba93023ff56ea2f7`.
 
 Date/time and timezone: 5 November 2026, 7:00 pm, Africa/Accra (UTC+00:00).
 

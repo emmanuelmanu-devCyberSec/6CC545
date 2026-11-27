@@ -49,10 +49,12 @@ The utility generates the local CA, node certificates, private keys and JWT sign
 A short-lived test JWT can also be generated using:
 
 ```bash
-go run ./cmd/devtoken -key ../secrets/jwt.key -role reader -sub lab-user -ttl 5m -iss cw2-lab -aud cw2-lab
+go run ./cmd/devtoken -key ../secrets/jwt.key -role reader -sub lab-user -ttl 5m -iss cw2-lab -aud cw2-api
 ```
 
 The token is intended for local testing. Do not commit it, include it in screenshots or copy it into the submitted checkpoint.
+
+The certificate inventory records an earlier generation run and is historical. Node certificates expire after 48 hours and the local CA after seven days; generate a new credential directory before reproducing live tests.
 
 ## 5. Run the Go Tests
 
@@ -224,6 +226,8 @@ Further details about the certificate metadata are available in:
 The Week 09 implementation uses separate security controls for API access and peer identity.
 
 JWT authentication protects the REST API and distinguishes between reader and writer permissions. TLS protects communication channels, while mTLS requires both sides of a peer connection to present valid certificates.
+
+gRPC `ListFiles` requires both a verified peer certificate identity and a per-call reader JWT. Private peer messages additionally bind the certificate URI, token subject and message node ID.
 
 These controls serve different purposes and should not be treated as interchangeable. A valid API token does not replace the need to verify a peer certificate. Likewise, a trusted peer certificate does not automatically grant the application permissions associated with a JWT role.
 
