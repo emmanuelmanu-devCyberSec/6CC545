@@ -356,8 +356,45 @@ go test -tags acceptance ./internal/transfer -run TestTruncatedTransferPreserves
 
 ---
 
-**Evidence location:** `evidence/week10/`
+## Record 11: Week 10 integrated acceptance checks
 
-**Screenshot location:** `evidence/week10/screenshots/`
+**Student number:** 100862618
 
-**Security note:** No private keys, passwords, access tokens or other secret values should be included in the submitted evidence.
+**Week and task:** Week 10, integrated release checks and CW2 acceptance matrix.
+
+**Immutable tag and full commit hash:** No Week 10 tag was present. Commit tested: `d3c649feeddf324150b8316bc45ae35599cb27fe`.
+
+**Date/time and timezone:** 29 November 2026; exact time not recorded; GMT.
+
+**OS, architecture, go version, CGO_ENABLED, C compiler:** Windows 11, amd64, Go 1.27.1, `CGO_ENABLED=0`. GCC was not available locally. The Docker acceptance build enabled CGO.
+
+**Docker/Compose versions and image digest where relevant:** Docker Engine 29.9.3 and Docker Compose 5.7.0. Image digest not recorded.
+
+**Exact command and working directory:** Run from `source/`.
+
+```powershell
+go mod verify
+go build ./...
+go test ./... -count=1 -timeout 60s
+go test -tags acceptance ./... -count=1 -timeout 60s
+go test -race -tags acceptance ./... -count=1 -timeout 120s
+go vet ./...
+```
+
+The local race command could not start because CGO was disabled. The race-enabled acceptance suite was run through the Docker acceptance target:
+
+```powershell
+docker build --progress=plain --no-cache -f ..\deployment\Dockerfile --target acceptance ..
+```
+
+**Expected behaviour and requirement ID:** CW2-RT0 and CW2-AT1 through CW2-AT7 should meet the conditions recorded in `acceptance-matrix.md`. The standard and secure Compose deployments should start their three nodes; health probes should identify each node, HTTPS should validate, and a peer request without a client certificate should be rejected.
+
+**Observed output (attach complete, sanitised transcript):** `go mod verify`, build, standard tests, acceptance tests and vet passed. The Docker race-enabled acceptance build passed. Standard Compose probes identified `node-a`, `node-b` and `node-c`; the secure nodes became healthy. The HTTPS probe returned `{"node_id":"node-a","status":"ok"}`, and the peer probe without a client certificate returned `tls: certificate required`. Windows curl reported Schannel's `revocation status is unknown`; Dockerized curl verified the same HTTPS endpoint successfully. A combined raw transcript was not retained.
+
+**Pass / fail / not run and explanation:** Pass for the listed Go checks and recorded deployment scenarios. The local race command did not start because CGO was disabled; the Docker race run passed. Shutdown during active file replication was not separately tested.
+
+**Interpretation and limit of what the test establishes:** The results establish that the recorded test cases passed. They do not prove every possible shutdown and replication interleaving.
+
+**Failure correction and next action:** Run the race check in Docker when local CGO is unavailable. Test shutdown during active file replication if that scenario is required.
+
+**AI/source acknowledgement where applicable:** AI assisted with organising the evidence. Results are from the repository's Go test commands and Docker deployment checks.
