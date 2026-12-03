@@ -1,0 +1,19 @@
+# CW2 Final Acceptance Matrix
+
+**Module:** 6CC545 Distributed Applications and Web Services
+
+**Coursework:** CW2
+
+**Student number:** 100862618
+**Date:** 30 November 2026
+
+| Acceptance ID | Requirement | Command or action | Expected condition | Actual result | Evidence filename | Commit |
+|---|---|---|---|---|---|---|
+| CW2-RT0 | Retained CW1 build, REST/state, bounded TCP/UDP and gRPC behaviour | `go build ./...`; `go test ./... -count=1 -timeout 60s`; `go vet ./...` | Retained build and REST/state, bounded TCP/UDP and gRPC behaviour passes. | Build, standard tests, and vet passed. | `../week10/evidence-record-cw2.md`, Record 11; `test-results.txt` | `d3c649feeddf324150b8316bc45ae35599cb27fe` |
+| CW2-AT1 | Two subscribers, slow consumer, cancellation and safe shutdown | `go test -tags acceptance ./... -count=1 -timeout 120s` | Subscribers receive events; slow consumers do not block publishing; cancellation and shutdown complete safely. | Acceptance tests passed for the recorded scenarios. Shutdown during active file replication was not separately tested. | `../week06/evidence-record-cw2.md`; `../week10/evidence-record-cw2.md`, Record 11 | `d3c649feeddf324150b8316bc45ae35599cb27fe` |
+| CW2-AT2 | Validated concurrent storage, names, size, digest and partial-write prevention | Storage, transfer, and application acceptance tests. | Concurrent storage is validated; invalid names, sizes, or digests are rejected; partial writes do not replace committed files. | Recorded storage and transfer acceptance tests passed; truncated transfers preserved committed content. | `../week07/evidence-record-cw2.md`; `../week10/evidence-record-cw2.md`, Record 11 | `d3c649feeddf324150b8316bc45ae35599cb27fe` |
+| CW2-AT3 | Valid Compose configuration and three distinct real application nodes | Validate Compose, start the deployment, and probe each node. | Compose is valid and three distinct application nodes become healthy. | Compose configuration validation passed. The recorded three-node probes reported healthy nodes with distinct IDs. | `../week08/evidence-record-cw2.md`; `../week10/evidence-record-cw2.md`, Record 11 | `d3c649feeddf324150b8316bc45ae35599cb27fe` |
+| CW2-AT4 | Valid authorised request and token/certificate rejection cases | Security acceptance tests and peer request without a client certificate. | An authorised request succeeds; invalid token and certificate cases are rejected. | Security acceptance and negative tests passed for the recorded cases. The peer request without a client certificate was rejected. | `../week09/evidence-record-cw2.md`; `../week10/evidence-record-cw2.md`, Record 11 | `d3c649feeddf324150b8316bc45ae35599cb27fe` |
+| CW2-AT5 | Membership refresh, expiry and authenticated restart recovery | Membership acceptance and restart-recovery tests. | Membership refresh, expiry, and authenticated restart recovery work. | Recorded membership replay, expiry, persistent watermark, and restart tests passed. | `../week10/evidence-record-cw2.md`, Record 11; `../week10/screenshots/` | `d3c649feeddf324150b8316bc45ae35599cb27fe` |
+| CW2-AT6 | Secure verified transfer and repeatable conflict decisions | Transfer and synchronisation acceptance tests. | Secure transfer is verified and conflict decisions are repeatable. | Recorded verified-transfer and deterministic conflict-planning tests passed. | `../week10/evidence-record-cw2.md`, Record 11; `../week10/screenshots/` | `d3c649feeddf324150b8316bc45ae35599cb27fe` |
+| CW2-AT7 | Bounded failures, clean stop and absence of exposed partial files | Bounded network and transfer failure tests; stop Compose. | Failures stay bounded, services stop cleanly, and partial files are not exposed. | Recorded failure and transfer tests passed, and Compose stop completed. Shutdown during active file replication was not separately tested. | `../week08/evidence-record-cw2.md`; `../week10/evidence-record-cw2.md`, Record 11 | `d3c649feeddf324150b8316bc45ae35599cb27fe` |

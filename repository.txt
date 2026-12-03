@@ -1,0 +1,4 @@
+Private repository: https://github.com/emmanuelmanu-devCyberSec/6CC545
+Required immutable tag: final-cw2 (not yet present)
+Final commit hash: pending final commit
+Teaching team access: verify before submission
