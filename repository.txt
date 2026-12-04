@@ -1,4 +1,4 @@
 Private repository: https://github.com/emmanuelmanu-devCyberSec/6CC545
-Required immutable tag: final-cw2 (not yet present)
-Final commit hash: pending final commit
+Required immutable tag: final-cw2 (present; leave unchanged)
+Final commit hash (tag target): a805729cd3457fc90549e3dbd4b8ded8f69124b8
 Teaching team access: verify before submission
