@@ -122,31 +122,11 @@ The host-published HTTPS API ports are loopback-bound: node A uses `8441`,
 node B `8442`, and node C `8443`. Peer HTTPS and gRPC listeners are available
 within the Compose network and are not published to the host.
 
-Create local development credentials before starting the deployment:
-
-```powershell
-Copy-Item .env.example .env
-.\scripts\generate-dev-certs.ps1
-docker compose config --quiet
-docker compose up --build -d
-docker compose ps
-docker compose exec node-a /app/probe -url https://127.0.0.1:8443/healthz -ca /run/secrets/ca.crt
-```
-
-The certificate utility writes short-lived certificates and signing material
-to `secrets-fresh/` and refuses to overwrite an existing output directory.
-The token utility can issue a short-lived local test token:
-
-```powershell
-.\scripts\new-dev-token.ps1 -Role reader -Subject lab-user
-```
-
-Use `-Role writer` when testing a write operation. Treat the printed token as a
-secret. Do not place generated credentials or tokens in source control.
-
-Stop the services with `docker compose down`. To remove persistent node data
-volumes as well, use `docker compose down -v`; this deletes stored data.
-Development credentials can be removed after the services stop.
+Follow the [CW2 runbook](docs/runbook.md) for source verification, credential
+generation, Compose startup, health checks, and cleanup. The certificate
+utility writes short-lived development credentials to `secrets-fresh/` and
+refuses to overwrite an existing output directory. Keep generated credentials
+and tokens private and out of source control.
 
 ## Scope and limitations
 
